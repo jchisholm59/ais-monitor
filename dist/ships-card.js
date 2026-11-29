@@ -156,7 +156,7 @@ const WRECK_KINDS = { civil: { l: "Shipwrecks", c: "#8e1b1b", i: "mdi:ferry" }, 
 const NM = 3440.065;
 const RAD = Math.PI / 180;
 const TABS = [["map", "Map", "mdi:map"], ["list", "Vessels", "mdi:format-list-bulleted"], ["vessel", "Vessel", "mdi:ferry"],
-  ["bridge", "Bridge", "mdi:ship-wheel"], ["tides", "Tides", "mdi:waves"], ["alerts", "Alerts", "mdi:bell-ring-outline"]];
+  ["bridge", "Bridge", "mdi:ship-wheel"], ["port", "Port", "mdi:anchor"], ["tides", "Tides", "mdi:waves"], ["alerts", "Alerts", "mdi:bell-ring-outline"]];
 const CLASSES = [
   ["mil", "Military", "mdi:shield-star", "#d4a72c"],
   ["gov", "Government", "mdi:lifebuoy", "#ff7043"],
@@ -173,6 +173,21 @@ const STATUS = {
   6: "Aground", 7: "Fishing", 8: "Sailing", 11: "Towing astern", 12: "Pushing ahead", 14: "AIS-SART",
 };
 
+// The Port tab's ship types: [key, label, icon, colour].
+const PT_GROUPS = [["cargo", "Cargo", "mdi:ferry", "#4ea1ff"], ["tanker", "Tankers", "mdi:water", "#e8973a"], ["cruise", "Cruise", "mdi:ship-wheel", "#e05297"],
+  ["passenger", "Ferries", "mdi:sail-boat", "#26a69a"], ["navy", "Navy", "mdi:shield-star", "#d4a72c"], ["gov", "Government", "mdi:lifebuoy", "#ff7043"], ["other", "Other", "mdi:shape-outline", "#9e9e9e"]];
+const PT_GROUP = Object.fromEntries(PT_GROUPS.map((g) => [g[0], g]));
+const hhmm = (ms) => new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+// A length of time: "45 min", "5 h 20 min", "2 d 4 h".
+function dur(ms) {
+  if (!(ms > 0)) return "–";
+  const m = Math.round(ms / 60000);
+  if (m < 60) return `${m} min`;
+  if (m < 48 * 60) return `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ""}`;
+  return `${Math.floor(m / 1440)} d${Math.round((m % 1440) / 60) ? ` ${Math.round((m % 1440) / 60)} h` : ""}`;
+}
+const portName = (p) => (p ? (p.name ? `${p.name}${p.cc ? ` ${p.cc}` : ""}` : p.text || p.code || "") : "");
+const shortBerth = (n) => String(n || "").replace(/^Stopped near .*/, "Elsewhere");
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 const num = (v, d = 0) => (typeof v === "number" && Number.isFinite(v) ? v.toLocaleString([], { maximumFractionDigits: d, minimumFractionDigits: d }) : "–");
 const COMPASS = ["N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW"];
@@ -336,7 +351,8 @@ class ShipsCard extends HTMLElement {
       fn();
       return setInterval(() => document.visibilityState === "visible" && fn(), ms);
     };
-    this._timers = [every(() => this._loadStatus(), 30000), every(() => this._poll(), Math.max(5, this._config.refresh) * 1000)];
+    this._timers = [every(() => this._loadStatus(), 30000), every(() => this._poll(), Math.max(5, this._config.refresh) * 1000),
+      setInterval(() => document.visibilityState === "visible" && this._tab === "port" && !this._ptAt && this._loadPortTab(), 60000)];
   }
 
   // Guest or owner: with ADMIN_PASSWORD set on the monitor, only a signed-in owner sees the alert settings and can edit
@@ -592,6 +608,57 @@ class ShipsCard extends HTMLElement {
         input.tg:checked { background: var(--primary-color); } input.tg:checked::after { left: 19px; }
         label.arow { cursor: pointer; }
         .listbar { margin-top: 10px; font-size: .8em; color: var(--secondary-text-color); }
+
+        /* Port */
+        #p-port { --ap-arr: var(--primary-color); --ap-dep: #e8973a; }
+        .seg { display: flex; gap: 2px; padding: 2px; border-radius: 999px; background: var(--secondary-background-color); width: fit-content; }
+        .seg button { border: none; background: transparent; color: var(--secondary-text-color); font: inherit; font-size: .8em; padding: 4px 11px; border-radius: 999px; cursor: pointer; }
+        .seg button.on { background: var(--primary-color); color: var(--text-primary-color, #fff); }
+        .aphead { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+        .aprow, .apfilter { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 10px; }
+        .apnav { display: flex; gap: 6px; align-items: center; font-size: .88em; }
+        .apnav span { min-width: 150px; text-align: center; font-weight: 500; }
+        .apnav .btn[disabled] { opacity: .35; cursor: default; }
+        .apfilter input[type=search] { flex: 1; min-width: 180px; max-width: 320px; }
+        .apfilter input, .apfilter select { font: inherit; font-size: .85em; padding: 5px 9px; border-radius: 10px; border: 1px solid var(--divider-color);
+          background: var(--card-background-color, #fff); color: var(--primary-text-color); max-width: 260px; }
+        .apscroll { overflow: auto; max-height: 360px; }
+        .apscroll th { cursor: default; }
+        .apscroll .cl, .apscroll tr.cl td { cursor: pointer; }
+        .apscroll tr.cl:hover td { background: color-mix(in srgb, var(--primary-color) 10%, transparent); }
+        .apscroll tr.on td { background: color-mix(in srgb, var(--primary-color) 18%, transparent); }
+        .apshare { display: inline-block; height: 6px; border-radius: 3px; background: var(--primary-color); opacity: .7; vertical-align: 1px; }
+        .apdir { --mdc-icon-size: 18px; } .apdir.arr { color: var(--ap-arr); } .apdir.dep { color: var(--ap-dep); }
+        .apkey { display: inline-flex; gap: 10px; margin-left: 10px; font-weight: 400; text-transform: none; letter-spacing: 0; }
+        .apkey i, .ptkey i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 4px; vertical-align: -1px; }
+        .apchart svg { display: block; width: 100%; }
+        .apchart .ax { fill: var(--secondary-text-color); font-size: 10px; } .apchart .grid { stroke: var(--divider-color); }
+        .apchart rect[data-pt] { cursor: pointer; } .apchart rect:hover { opacity: .8; }
+        .apdays { display: inline-flex; gap: 2px; } .apdays b { width: 15px; height: 15px; border-radius: 4px; font-size: .68em; display: inline-grid; place-items: center;
+          background: var(--divider-color); color: var(--secondary-text-color); font-weight: 600; }
+        .apdays b.on { background: var(--primary-color); color: var(--text-primary-color, #fff); }
+        .est { color: var(--secondary-text-color); }
+        .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 10px; margin-top: 10px; }
+        .grid2 .panel { margin-top: 0; }
+        .fchips { display: flex; flex-wrap: wrap; gap: 6px; }
+        .fchips button { border: 1px solid var(--divider-color); background: transparent; color: var(--primary-text-color); font: inherit; font-size: .8em;
+          padding: 4px 10px; border-radius: 999px; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; }
+        .fchips button ha-icon { --mdc-icon-size: 15px; color: var(--c); }
+        .fchips button .n { color: var(--secondary-text-color); }
+        .ptinfo { --mdc-icon-size: 15px; color: var(--secondary-text-color); cursor: pointer; vertical-align: -2px; margin-left: 2px; opacity: .6; } .ptinfo:hover { opacity: 1; color: var(--primary-color); }
+        .ptnow { font-size: .8em; font-weight: 600; padding: 1px 7px; border-radius: 999px; color: #2e7d32; background: color-mix(in srgb, #43a047 18%, transparent); }
+        .ptkey { display: flex; gap: 12px; flex-wrap: wrap; font-size: .78em; color: var(--secondary-text-color); margin: 4px 0 8px; }
+        .ptkey i.ok, .ptc.ok { background: color-mix(in srgb, #43a047 30%, transparent); } .ptkey i.miss, .ptc.miss { background: var(--divider-color); }
+        .ptkey i.pre { border: 1px dashed var(--divider-color); } .ptc.pre { border: 1px dashed var(--divider-color); color: var(--secondary-text-color); }
+        .ptkey i.xtra, .ptc.xtra { background: color-mix(in srgb, #e8973a 35%, transparent); }
+        .ptmonth { margin-top: 10px; } .ptmonth .mh { font-weight: 600; font-size: .9em; margin-bottom: 4px; }
+        .ptcal { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; }
+        .ptcal .wd { font-size: .7em; color: var(--secondary-text-color); text-align: center; }
+        .ptday { min-height: 46px; border-radius: 8px; background: var(--card-background-color, #fff); padding: 2px 3px; font-size: .68em; overflow: hidden; }
+        .ptday.off { background: transparent; } .ptday.today { outline: 2px solid var(--primary-color); }
+        .ptday .dn { color: var(--secondary-text-color); font-size: .95em; }
+        .ptc { border-radius: 4px; padding: 0 3px; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .ptc[data-pt] { cursor: pointer; }
       </style>
       <ha-card>
         <div class="head">
@@ -628,6 +695,7 @@ class ShipsCard extends HTMLElement {
         </div>
         <div class="pane" id="p-vessel"><div id="vessel"></div></div>
         <div class="pane" id="p-bridge"><div id="bridge"></div></div>
+        <div class="pane" id="p-port"><div id="ptctl"></div><div id="pt"></div></div>
         <div class="pane" id="p-tides"><div id="tides" style="padding:12px 4px"></div></div>
         <div class="pane" id="p-alerts"><div id="alerts"></div></div>
       </ha-card>`;
@@ -794,6 +862,7 @@ class ShipsCard extends HTMLElement {
       this._saveSettings(sub ? { [k]: { [sub]: v } } : { [k]: v }); // "tides.enabled" -> { tides: { enabled } }
     });
     this._initMapInput();
+    this._initPort();
     this._built = true;
     this._sdrInit();
     if (this.isConnected && this._ro) this._ro.observe(this.$("map"));
@@ -811,6 +880,7 @@ class ShipsCard extends HTMLElement {
     for (const [k] of TABS) this.$("p-" + k).classList.toggle("on", k === t);
     if (t === "alerts") this._loadAlerts();
     if (t === "tides") this._openTides();
+    if (t === "port") this._loadPortTab(true);
     this._renderAll();
   }
 
@@ -825,6 +895,315 @@ class ShipsCard extends HTMLElement {
       this._bridge?.setData(this._bridgeList(), this._sel);
       this._renderAll();
     }
+  }
+
+  // ---- port ------------------------------------------------------------------------------------
+  // The Port tab: ais-monitor's log of port calls at the home port (arrivals, berths, time alongside, anchorage waits,
+  // last / next port), its numbers by hour / day / month / year, and the regular services worked out from it.
+
+  _initPort() {
+    const get = (k, d) => {
+      try {
+        return localStorage.getItem("ships-card:" + k) ?? d;
+      } catch (e) {
+        return d;
+      }
+    };
+    this._ptView = get("ptview", "stats");
+    this._ptPeriod = get("ptperiod", "month");
+    this._ptF = { op: "", grp: "", berth: "", q: "" };
+    const pane = this.$("p-port");
+    pane.addEventListener("click", (e) => {
+      const el = e.target.closest("[data-pt]");
+      if (!el) return;
+      const k = el.dataset.pt, v = el.dataset.v ?? "";
+      if (k === "period") {
+        Object.assign(this, { _ptView: "stats", _ptPeriod: v, _ptAt: null });
+        this._save("ptperiod", v);
+        this._save("ptview", "stats");
+      } else if (k === "sched") {
+        this._ptView = "schedule";
+        this._save("ptview", "schedule");
+      } else if (k === "nav") this._ptAt = v === "now" ? null : Number(v);
+      else if (k === "drill") {
+        const per = { year: "month", month: "day", day: "hour" }[this._ptPeriod];
+        if (!per) return;
+        this._ptPeriod = per;
+        this._save("ptperiod", per);
+        this._ptAt = Number(v);
+      } else if (k === "op") this._ptF.op = this._ptF.op === v ? "" : v;
+      else if (k === "grp") this._ptF.grp = this._ptF.grp === v ? "" : v;
+      else if (k === "berth") this._ptF.berth = this._ptF.berth === v ? "" : v;
+      else if (k === "q") this._ptF.q = this._ptF.q === v ? "" : v;
+      else if (k === "clear") this._ptF = { op: "", grp: "", berth: "", q: "" };
+      else if (k === "ves") {
+        e.stopPropagation();
+        this._select(Number(v));
+        return this._setTab("vessel");
+      } else if (k === "months") {
+        this._ptAllMonths = !this._ptAllMonths;
+        return this._renderPort(true);
+      } else if (k === "occ") {
+        this._ptOcc = !this._ptOcc;
+        return this._renderPort(true);
+      } else return;
+      this._loadPortTab(true);
+    });
+    let tq;
+    pane.addEventListener("input", (e) => {
+      if (e.target.id !== "pt-q") return;
+      clearTimeout(tq);
+      tq = setTimeout(() => {
+        this._ptF.q = e.target.value.trim();
+        this._loadPortTab();
+      }, 350);
+    });
+    pane.addEventListener("change", (e) => {
+      if (e.target.id === "pt-op") this._ptF.op = e.target.value;
+      else if (e.target.id === "pt-berth") this._ptF.berth = e.target.value;
+      else return;
+      this._loadPortTab(true);
+    });
+  }
+
+  async _loadPortTab(rerender) {
+    if (rerender) this._renderPort(true);
+    const f = this._ptF, qs = new URLSearchParams(), seq = (this._ptSeq = (this._ptSeq || 0) + 1);
+    for (const k of ["op", "grp", "berth", "q"]) if (f[k]) qs.set(k, f[k]);
+    try {
+      if (this._ptView === "schedule") {
+        const d = await this._mon("/api/port/schedule?" + qs);
+        if (seq !== this._ptSeq) return;
+        this._ptSched = d;
+      } else {
+        qs.set("period", this._ptPeriod);
+        if (this._ptAt) qs.set("at", this._ptAt);
+        const d = await this._mon("/api/port/stats?" + qs);
+        if (seq !== this._ptSeq) return;
+        this._ptData = d;
+        if (!f.op && !f.q && !f.grp && !f.berth) Object.assign(this, { _ptOpList: d.operators, _ptBerthList: d.berths });
+      }
+      const got = this._ptView === "schedule" ? this._ptSched : this._ptData;
+      this._ptErr = got?.error && !got.port ? got.error : null;
+    } catch (e) {
+      if (seq !== this._ptSeq) return;
+      this._ptErr = /HTTP 404/.test(e.message) ? "This ais-monitor doesn't log port calls yet: update it to 1.22 or later." : `Can't reach ais-monitor (${e.message || e}).`;
+    }
+    this._renderPort();
+  }
+
+  _renderPort(force) {
+    if (!this._built || this._tab !== "port") return;
+    const ctl = this.$("ptctl"), box = this.$("pt");
+    const sched = this._ptView === "schedule", d = sched ? this._ptSched : this._ptData;
+    const port = d?.port ?? this._ptData?.port ?? this._ptSched?.port;
+    const typing = ctl.contains(this.shadowRoot.activeElement) && /^(INPUT|SELECT)$/.test(this.shadowRoot.activeElement.tagName);
+    if (force || !typing) ctl.innerHTML = this._ptControls(port, d);
+    if (this._ptErr) return void (box.innerHTML = `<div class="empty">${esc(this._ptErr)}</div>`);
+    if (!d) return void (box.innerHTML = `<div class="empty">Loading…</div>`);
+    box.innerHTML = sched ? this._ptScheduleHtml(d) : this._ptStatsHtml(d);
+    if (!sched) this._ptChart(this.$("pt-chart"), d);
+  }
+
+  _ptLabel(d) {
+    const f = new Date(d.from), thisYear = f.getFullYear() === new Date().getFullYear();
+    if (d.period === "hour") return `${f.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" })}, ${hhmm(d.from)}–${hhmm(d.to)}`;
+    if (d.period === "month") return f.toLocaleDateString([], { month: "long", year: "numeric" });
+    if (d.period === "year") return String(f.getFullYear());
+    return f.toLocaleDateString([], { weekday: "long", month: "short", day: "numeric", ...(thisYear ? {} : { year: "numeric" }) });
+  }
+
+  _ptControls(port, d) {
+    const sched = this._ptView === "schedule", F = this._ptF, st = this._ptData;
+    const since = st?.since ?? this._ptSched?.since, count = st?.count ?? this._ptSched?.count;
+    let h = `<div class="panel aphead"><ha-icon icon="mdi:anchor" style="color:var(--primary-color);--mdc-icon-size:28px"></ha-icon>
+      <div style="flex:1;min-width:200px"><div style="font-size:1.05em">${port ? `<b>${esc(port.name)}</b> <span class="muted">· ${num(port.berths.length)} berths, ${num(port.anchorages.length)} anchorages, ${num(port.radius, 1)} nm around</span>` : "No home port"}</div>
+        <div class="muted" style="font-size:.8em">${port && since ? `records since ${esc(new Date(since).toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" }))}${count !== undefined ? ` · ${num(count)} calls logged` : ""}` : ""}</div>
+        <div class="muted" style="font-size:.75em">Ships of 50 m or more that stop in the harbour (alongside or at anchor), from their own AIS reports. No free archive of past AIS positions exists, so this log builds up from the day it started.</div></div></div>`;
+    if (!port) return h;
+    const nav = !sched && d?.from ? `<div class="apnav"><button class="btn" data-pt="nav" data-v="${d.prev ?? ""}" ${d.prev ? "" : "disabled"} title="Earlier">‹</button><span>${esc(this._ptLabel(d))}</span>
+      <button class="btn" data-pt="nav" data-v="${d.next ?? ""}" ${d.next ? "" : "disabled"} title="Later">›</button>${this._ptAt ? `<button class="btn" data-pt="nav" data-v="now">Now</button>` : ""}</div>` : "";
+    h += `<div class="aprow"><div class="seg">${[["hour", "Hour"], ["day", "Day"], ["month", "Month"], ["year", "Year"]].map(([k, l]) => `<button data-pt="period" data-v="${k}" class="${!sched && this._ptPeriod === k ? "on" : ""}">${l}</button>`).join("")}
+      <button data-pt="sched" class="${sched ? "on" : ""}"><ha-icon icon="mdi:calendar-clock" style="--mdc-icon-size:15px;vertical-align:-3px"></ha-icon> Schedule</button></div>${nav}</div>`;
+    const ops = (this._ptOpList || []).filter((o) => o.op), berths = (this._ptBerthList || []);
+    h += `<div class="apfilter"><input type="search" id="pt-q" placeholder="Filter: ship, line, port, berth, IMO, flag" value="${esc(F.q)}">
+      <select id="pt-op"><option value="">All lines</option>${ops.map((o) => `<option value="${esc(o.op)}" ${F.op === o.op ? "selected" : ""}>${esc(o.name)} (${num(o.arr + o.dep)})</option>`).join("")}
+        <option value="-" ${F.op === "-" ? "selected" : ""}>Other / not known</option>${F.op && F.op !== "-" && !ops.some((o) => o.op === F.op) ? `<option value="${esc(F.op)}" selected>${esc(F.op)}</option>` : ""}</select>
+      <select id="pt-berth"><option value="">All berths</option>${(port.berths || []).map((b) => b.n).concat(berths.map((b) => b.name)).filter((n, i, a) => a.indexOf(n) === i)
+        .map((n) => `<option value="${esc(n)}" ${F.berth === n ? "selected" : ""}>${esc(n)}</option>`).join("")}</select>
+      ${F.op || F.q || F.grp || F.berth ? `<button class="btn" data-pt="clear"><ha-icon icon="mdi:filter-remove-outline"></ha-icon>Clear filters</button>` : ""}</div>
+      <div class="chips" style="margin-top:8px"><button data-pt="grp" data-v="" class="${F.grp ? "" : "on"}">All types</button>${PT_GROUPS.map(([k, l, i, c]) =>
+        `<button data-pt="grp" data-v="${k}" class="${F.grp === k ? "on" : ""}" style="--c:${c}"><ha-icon icon="${i}"></ha-icon>${l}</button>`).join("")}</div>`;
+    return h;
+  }
+
+  _ptShip(c, click = true) {
+    const g = PT_GROUP[c.grp] || PT_GROUP.other;
+    return `<span class="${click ? "cl" : ""}" ${click ? `data-pt="q" data-v="${esc(c.name || String(c.mmsi))}"` : ""} title="${esc([c.tl || c.sub, c.len ? `${c.len} m` : "", country(c.flag)].filter(Boolean).join(" · "))}">
+      <ha-icon icon="${g[2]}" style="--mdc-icon-size:16px;color:${g[3]};vertical-align:-3px"></ha-icon> <b>${esc(c.name || `MMSI ${c.mmsi}`)}</b> ${flagEmoji(c.flag)}</span>
+      <ha-icon class="ptinfo" icon="mdi:information-outline" data-pt="ves" data-v="${c.mmsi}" title="Vessel details"></ha-icon>`;
+  }
+
+  _ptStatsHtml(d) {
+    const T = d.totals, n = T.arr + T.dep, P = d.period, F = this._ptF;
+    const slotL = (t) => (P === "hour" || P === "day" ? hhmm(t) : P === "month" ? new Date(t).toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" }) : new Date(t).toLocaleDateString([], { month: "long" }));
+    const unit = { hour: "5 minutes", day: "hour", month: "day", year: "month" }[P];
+    const lines = d.operators.filter((o) => o.op);
+    const tile = (l, v, sub = "") => `<div class="tile"><div class="l">${l}</div><div class="v">${v}</div>${sub ? `<div class="s">${sub}</div>` : ""}</div>`;
+    const tiles = `<div class="tiles" style="margin-top:10px">
+      ${tile(`<ha-icon class="apdir arr" icon="mdi:arrow-down-bold-circle-outline"></ha-icon> Arrivals`, num(T.arr))}
+      ${tile(`<ha-icon class="apdir dep" icon="mdi:arrow-up-bold-circle-outline"></ha-icon> Departures`, num(T.dep), T.est ? `${num(T.est)} estimated` : "")}
+      ${tile("In port now", num(d.inport.length), d.inport.length ? `${num(d.inport.filter((c) => c.now?.k === "b").length)} alongside · ${num(d.inport.filter((c) => c.now?.k === "a").length)} at anchor` : "")}
+      ${tile("Ships", num(T.ships), lines.length ? `${num(lines.length)} known lines` : "")}
+      ${tile("Busiest " + (P === "year" ? "month" : P === "month" ? "day" : P === "day" ? "hour" : "5 min"), d.busiest ? esc(slotL(d.busiest.t)) : "–", d.busiest ? `${num(d.busiest.arr + d.busiest.dep)} arrivals and departures` : "")}
+      ${tile("Time alongside", T.along ? dur(T.alongMs / T.along) : "–", T.along ? `average of ${num(T.along)} calls` : "")}
+      ${tile("Anchorage wait", T.waited ? dur(T.wait / T.waited) : "–", T.waited ? `average · ${num(T.waited)} waited first` : "")}</div>`;
+    const chart = `<div class="panel" style="margin-top:10px"><h4 style="display:flex;flex-wrap:wrap;align-items:center">Arrivals and departures per ${unit}<span class="apkey"><span><i style="background:var(--ap-arr)"></i>Arrivals</span><span><i style="background:var(--ap-dep)"></i>Departures</span></span>
+      ${P !== "hour" ? `<span class="muted" style="margin-left:auto;font-weight:400;text-transform:none;letter-spacing:0">tap a bar to zoom in</span>` : ""}</h4><div class="apchart" id="pt-chart"></div></div>`;
+    const since = (t) => {
+      const dd = new Date(t), today = new Date().toDateString() === dd.toDateString();
+      return today ? hhmm(t) : dd.toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" });
+    };
+    const inport = !this._ptAt && d.inport.length ? `<div class="panel" style="margin-top:10px"><h4>In port now</h4><div class="fchips">${d.inport.map((c) => {
+      const g = PT_GROUP[c.grp] || PT_GROUP.other, w = c.now || {};
+      return `<button data-pt="q" data-v="${esc(c.name || String(c.mmsi))}" title="${esc(`${c.tl || ""}${c.from ? ` · from ${portName(c.from)}` : ""}`)}"><ha-icon icon="${g[2]}" style="--c:${g[3]}"></ha-icon><b>${esc(c.name || c.mmsi)}</b>
+        <span class="n">${w.moving ? "moving" : w.k === "a" ? "at anchor" : esc(shortBerth(w.n))}${c.how === "start" ? " · before the log" : ` · since ${esc(since(c.arr))}`}</span></button>`;
+    }).join("")}</div></div>` : "";
+    if (!n && !d.list.length) {
+      const any = F.op || F.q || F.grp || F.berth;
+      return tiles + chart + inport + `<div class="empty">${any ? "Nothing matches these filters in this period." : d.count ? "No port calls logged in this period." : "Nothing logged yet. A call is logged as ships arrive and stop (the ones in port now are above), and its departure when it leaves the harbour."}</div>`;
+    }
+    const tbl = (head, rows) => `<div class="apscroll"><table><thead><tr>${head}</tr></thead><tbody>${rows || `<tr><td colspan="9" class="muted">None</td></tr>`}</tbody></table></div>`;
+    const max = Math.max(1, ...d.operators.map((a) => a.arr + a.dep));
+    const opsT = `<div class="panel"><h4>Lines, busiest first</h4>${tbl(`<th>Line / operator</th><th class="r">Arr</th><th class="r">Dep</th><th class="r">Total</th><th></th>`,
+      d.operators.map((o) => `<tr class="cl ${F.op === (o.op || "-") ? "on" : ""}" data-pt="op" data-v="${esc(o.op || "-")}"><td>${o.op ? esc(o.name) : `<span class="muted">${esc(o.name)}</span>`}</td>
+        <td class="r">${num(o.arr)}</td><td class="r">${num(o.dep)}</td><td class="r"><b>${num(o.arr + o.dep)}</b></td><td style="width:70px"><span class="apshare" style="width:${Math.max(2, ((o.arr + o.dep) / max) * 64).toFixed(0)}px"></span></td></tr>`).join(""))}</div>`;
+    const shipsT = `<div class="panel"><h4>Ships, most calls first</h4>${tbl(`<th>Ship</th><th>Line</th><th>Berth</th><th class="r">Arr</th><th class="r">Dep</th>`,
+      d.ships.map((s) => `<tr class="${F.q === s.name ? "on" : ""}"><td>${this._ptShip(s)}</td><td>${esc(s.op || "")}</td><td>${esc((s.berths || []).map(shortBerth).join(", "))}</td>
+        <td class="r">${num(s.arr)}</td><td class="r">${num(s.dep)}</td></tr>`).join(""))}</div>`;
+    const berthsT = `<div class="panel"><h4>Berths and anchorages, busiest first</h4>${tbl(`<th>Where</th><th class="r">Stays</th><th class="r">Ships</th><th class="r">Average stay</th>`,
+      d.berths.map((b) => `<tr class="cl ${F.berth === b.name ? "on" : ""}" data-pt="berth" data-v="${esc(b.name)}"><td><ha-icon icon="${b.k === "b" ? "mdi:pier-crane" : b.k === "a" ? "mdi:anchor" : "mdi:map-marker-outline"}" style="--mdc-icon-size:16px;vertical-align:-3px;color:var(--secondary-text-color)"></ha-icon> ${esc(b.name)}</td>
+        <td class="r">${num(b.calls)}</td><td class="r">${num(b.ships)}</td><td class="r">${dur(b.avg)}</td></tr>`).join(""))}</div>`;
+    const portsT = `<div class="panel"><h4>Ports, busiest first</h4>${tbl(`<th>Port</th><th class="r">From</th><th class="r">To</th><th class="r">Total</th>`,
+      d.ports.map((o) => `<tr class="cl ${F.q === (o.code || o.name) ? "on" : ""}" data-pt="q" data-v="${esc(o.code || o.name)}"><td>${o.code ? `<b>${esc(o.code)}</b> ` : ""}${esc(o.name || "")} ${flagEmoji(o.cc)}</td>
+        <td class="r">${num(o.arr)}</td><td class="r">${num(o.dep)}</td><td class="r"><b>${num(o.arr + o.dep)}</b></td></tr>`).join("") || `<tr><td colspan="4" class="muted">From the ships' AIS destinations: none recognised yet</td></tr>`)}</div>`;
+    const HOW = { start: "Already in port when the log started: its arrival time isn't known", gap: "Around a gap in AIS coverage: estimated from the reports before and after it", pass: "In the harbour for hours, but never seen stopped (gaps in AIS coverage)", lost: "Not heard from again: departure is when it was last seen in port" };
+    const when = (t) => (t ? (P === "hour" || P === "day" ? hhmm(t) : new Date(t).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })) : "");
+    const list = `<div class="panel" style="margin-top:10px"><h4>Port calls${d.list.length >= 500 ? " (latest 500)" : ""}</h4>${tbl(`<th>Arrived</th><th>Departed</th><th>Ship</th><th>Line</th><th>Berth</th><th class="r">Alongside</th><th class="r">Wait</th><th>From</th><th>Next port</th>`,
+      d.list.map((c) => {
+        const est = c.how !== "seen" ? ` class="est" title="${esc(HOW[c.how] || "")}"` : "";
+        const stay = c.dep ? c.alongMs : c.along ? Date.now() - c.along : 0;
+        return `<tr><td${est}>${c.how === "start" ? "before the log" : (c.how !== "seen" ? "≈" : "") + esc(when(c.arr))}</td><td${c.dep ? est : ""}>${c.dep ? (c.how !== "seen" ? "≈" : "") + esc(when(c.dep)) : `<span class="ptnow">in port</span>`}</td>
+          <td>${this._ptShip(c)}</td><td>${esc(c.op || "")}</td>
+          <td class="cl" data-pt="berth" data-v="${esc(c.berth)}" title="${esc(c.stops.map((s) => `${s.n}: ${when(s.f)}–${s.t ? when(s.t) : "now"}`).join("\n"))}">${esc(shortBerth(c.berth))}${c.stops.length > 1 ? ` <span class="muted">+${c.stops.length - 1}</span>` : ""}</td>
+          <td class="r">${stay ? dur(stay) : ""}</td><td class="r">${c.wait ? dur(c.wait) : ""}</td>
+          <td>${c.from ? esc(portName(c.from)) : `<span class="muted">–</span>`}</td><td>${c.to ? esc(portName(c.to)) : c.dep ? `<span class="muted">–</span>` : ""}</td></tr>`;
+      }).join(""))}
+      <div class="muted" style="font-size:.75em;margin-top:6px">Arrived: first stopped in the harbour (at anchor or alongside); departed: left its last berth. Times from the ship's own AIS reports; ≈ through a gap in coverage. Wait: at anchor before going alongside. From / next port: the AIS destinations it set before and after. Tap a ship, line, berth or port to filter by it; hover a berth for every stop.</div></div>`;
+    const groups = d.groups.length > 1 ? `<div class="panel"><h4>Types</h4>${tbl(`<th>Type</th><th class="r">Arr</th><th class="r">Dep</th>`,
+      d.groups.map((g) => {
+        const G = PT_GROUP[g.grp] || PT_GROUP.other;
+        return `<tr class="cl ${F.grp === g.grp ? "on" : ""}" data-pt="grp" data-v="${esc(g.grp)}"><td><ha-icon icon="${G[2]}" style="--mdc-icon-size:16px;vertical-align:-3px;color:${G[3]}"></ha-icon> ${G[1]}</td><td class="r">${num(g.arr)}</td><td class="r">${num(g.dep)}</td></tr>`;
+      }).join(""))}</div>` : "";
+    return tiles + chart + inport + `<div class="grid2">${opsT}${shipsT}</div><div class="grid2">${berthsT}${portsT}${groups}</div>` + list;
+  }
+
+  _ptChart(el, d) {
+    if (!el) return;
+    const items = d.slots, P = d.period;
+    const W = Math.max(280, el.clientWidth || 600), H = 150, pad = { l: 30, r: 4, t: 8, b: 18 };
+    const max = Math.max(1, ...items.map((x) => x.arr + x.dep));
+    const bw = (W - pad.l - pad.r) / items.length, y = (v) => pad.t + (1 - v / max) * (H - pad.t - pad.b);
+    const lab = (t) => (P === "hour" ? hhmm(t) : P === "day" ? new Date(t).toLocaleTimeString([], { hour: "numeric" }) : P === "month" ? String(new Date(t).getDate()) : new Date(t).toLocaleDateString([], { month: "short" }));
+    const drill = P !== "hour";
+    let g = "";
+    for (const v of [0, max]) g += `<line class="grid" x1="${pad.l}" x2="${W - pad.r}" y1="${y(v)}" y2="${y(v)}"/><text class="ax" x="${pad.l - 4}" y="${y(v) + 3}" text-anchor="end">${num(v)}</text>`;
+    items.forEach((s, i) => {
+      const x = pad.l + i * bw + 1, w = Math.max(1, bw - 2), ya = y(s.arr), yt = y(s.arr + s.dep);
+      const tip = `<title>${esc(lab(s.t))}: ${num(s.arr)} arrivals, ${num(s.dep)} departures</title>`;
+      const da = drill ? ` data-pt="drill" data-v="${s.t}"` : "";
+      if (s.arr) g += `<rect x="${x.toFixed(1)}" y="${ya.toFixed(1)}" width="${w.toFixed(1)}" height="${(y(0) - ya).toFixed(1)}" fill="var(--ap-arr)"${da}>${tip}</rect>`;
+      if (s.dep) g += `<rect x="${x.toFixed(1)}" y="${yt.toFixed(1)}" width="${w.toFixed(1)}" height="${(ya - yt).toFixed(1)}" fill="var(--ap-dep)"${da}>${tip}</rect>`;
+      if (drill && !s.arr && !s.dep) g += `<rect x="${x.toFixed(1)}" y="${pad.t}" width="${w.toFixed(1)}" height="${H - pad.t - pad.b}" fill="transparent"${da}>${tip}</rect>`;
+      const every = Math.ceil(items.length / 12);
+      if (i % every === 0) g += `<text class="ax" x="${(x + w / 2).toFixed(1)}" y="${H - 4}" text-anchor="middle">${esc(lab(s.t))}</text>`;
+    });
+    el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" height="${H}">${g}</svg>`;
+  }
+
+  // The schedule: ships heading here (AIS destination and ETA), the liner services (a line's calls on the same weekday,
+  // whatever the ship), the ships that keep coming back, and the cruise season beside CruiseMapper's published one.
+  _ptScheduleHtml(d) {
+    const tm = (m) => hhmm(new Date(2000, 0, 1, Math.floor(m / 60), m % 60).getTime());
+    const dayName = (i, f = "long") => new Date(2023, 0, 1 + i).toLocaleDateString([], { weekday: f });
+    const DAY = [[1, "M"], [2, "T"], [3, "W"], [4, "T"], [5, "F"], [6, "S"], [0, "S"]];
+    const dayFmt = (t) => {
+      const dd = new Date(t), today = new Date(), tom = new Date(Date.now() + 86400000);
+      return dd.toDateString() === today.toDateString() ? `today ${hhmm(t)}` : dd.toDateString() === tom.toDateString() ? `tomorrow ${hhmm(t)}` : dd.toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+    };
+    const tbl = (head, rows, empty) => `<div class="apscroll"><table><thead><tr>${head}</tr></thead><tbody>${rows || `<tr><td colspan="12" class="muted">${empty || "None"}</td></tr>`}</tbody></table></div>`;
+    const head = `<div class="panel" style="margin-top:10px;display:flex;gap:10px;align-items:center;flex-wrap:wrap"><ha-icon icon="mdi:calendar-clock" style="color:var(--primary-color)"></ha-icon>
+      <div style="flex:1;min-width:240px;font-size:.85em">Worked out from the last ${Math.round(d.days / 7)} weeks of the log. Container lines run weekly loops with a different ship each week, so a <b>service</b> is a line's calls on the same weekday; ferries, ro-ro and coastal ships are matched <b>by ship</b>. ${d.count < 20 ? "The picture fills in over a few weeks." : ""}</div>
+      <button class="btn ${this._ptOcc ? "on" : ""}" data-pt="occ"><ha-icon icon="mdi:${this._ptOcc ? "eye" : "eye-off"}-outline"></ha-icon>${this._ptOcc ? "Hide" : "Show"} occasional</button></div>`;
+    // Heading here.
+    const now = Date.now();
+    const exp = `<div class="panel"><h4>Heading here <span class="muted" style="font-weight:400;text-transform:none;letter-spacing:0">· ships whose AIS destination is ${esc(d.port.name)}, by their ETA</span></h4>${tbl(`<th>ETA (AIS)</th><th>At its speed</th><th>Ship</th><th>Line</th><th>From</th><th class="r">Distance</th><th class="r">Speed</th>`,
+      d.expected.map((c) => `<tr><td${c.eta && c.eta < now ? ` class="est" title="ETA passed"` : ""}>${c.eta ? esc(dayFmt(c.eta)) : `<span class="muted">none</span>`}</td><td class="est">${c.byDist ? esc(dayFmt(c.byDist)) : ""}</td>
+        <td>${this._ptShip(c, false)}</td><td>${esc(c.op || "")}</td><td>${c.from ? esc(portName(c.from)) : ""}</td><td class="r">${c.nm != null ? `${num(c.nm)} nm` : ""}</td><td class="r">${c.sog != null ? `${num(c.sog, 1)} kn` : ""}</td></tr>`).join(""),
+      "No ship has set its destination here right now")}
+      <div class="muted" style="font-size:.75em;margin-top:6px">ETAs are typed in by each ship's crew (in UTC, shown here in local time); "at its speed" is the distance at its current speed, as the crow flies.</div></div>`;
+    // Liner services.
+    const svcs = d.services.filter((s) => this._ptOcc || s.regular);
+    const svcT = `<div class="panel"><h4>Liner services <span class="muted" style="font-weight:400;text-transform:none;letter-spacing:0">· regular once seen 3 weeks or more on the same weekday</span></h4>${tbl(`<th>Line</th><th>Day</th><th>Usual arrival</th><th class="r">Stay</th><th>Berth</th><th>From → next</th><th class="r">Weeks</th><th>Ships</th><th>Next expected</th>`,
+      svcs.map((s) => `<tr class="cl" data-pt="op" data-v="${esc(s.op || "-")}" title="First ${esc(new Date(s.first).toLocaleDateString())}, last ${esc(new Date(s.last).toLocaleDateString())}">
+        <td><b>${esc(s.op || "Line not known")}</b>${s.regular ? "" : ` <span class="muted">(occasional)</span>`}</td><td>${esc(dayName(s.wd))}</td><td><b>${esc(tm(s.time))}</b> <span class="muted">±${dur(s.spread * 60000)}</span></td>
+        <td class="r">${s.stay ? dur(s.stay) : ""}</td><td>${esc(shortBerth(s.berth))}</td><td>${esc([s.from && portName(s.from), s.to && portName(s.to)].filter(Boolean).join(" → "))}</td>
+        <td class="r" title="${num(s.weeks)} of ${num(s.expected)} weeks">${num(s.weeks)}${s.expected ? ` <span class="muted">${Math.round(s.rate * 100)}%</span>` : ""}</td>
+        <td style="white-space:normal;min-width:180px">${s.ships.map((x) => esc(x.name)).join(", ")}</td><td>${s.next ? esc(dayFmt(s.next)) : ""}</td></tr>`).join(""),
+      d.services.length ? "None regular yet (show occasional ones above)" : "Not enough history yet: services show up after a line has called on the same weekday two weeks running")}</div>`;
+    // By ship.
+    const sh = d.ships.filter((s) => this._ptOcc || s.regular);
+    const every = (ms) => (ms >= 1.5 * 86400000 ? `${num(ms / 86400000, ms < 10 * 86400000 ? 1 : 0)} days` : dur(ms));
+    const shipT = `<div class="panel"><h4>Ships that keep coming back <span class="muted" style="font-weight:400;text-transform:none;letter-spacing:0">· regular once seen 3 times at much the same interval</span></h4>${tbl(`<th>Ship</th><th>Line</th><th class="r">Calls</th><th>Every</th><th>Days</th><th>Usual arrival</th><th>Berth</th><th>From → next</th><th>Next expected</th>`,
+      sh.map((s) => `<tr title="First ${esc(new Date(s.first).toLocaleDateString())}, last ${esc(new Date(s.last).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }))}">
+        <td>${this._ptShip(s)}${s.regular ? "" : ` <span class="muted">(occasional)</span>`}</td><td>${esc(s.op || "")}</td><td class="r">${num(s.calls)}</td><td>${s.every ? `${every(s.every)} <span class="muted">±${every(s.dev)}</span>` : ""}</td>
+        <td><span class="apdays">${DAY.map(([i, l]) => `<b class="${s.days[i] ? "on" : ""}" title="${dayName(i)}: ${s.days[i]}×">${l}</b>`).join("")}</span></td>
+        <td>${esc(tm(s.time))} <span class="muted">±${dur(s.spread * 60000)}</span></td><td>${esc(shortBerth(s.berth))}</td>
+        <td>${esc([s.from && portName(s.from), s.to && portName(s.to)].filter(Boolean).join(" → "))}</td><td>${s.inport ? `<span class="ptnow">in port</span>` : s.next ? esc(dayFmt(s.next)) : ""}</td></tr>`).join(""),
+      d.ships.length ? "None regular yet (show occasional ones above)" : "No ship has called twice yet")}</div>`;
+    return head + exp + svcT + shipT + this._ptCruiseHtml(d.cruise);
+  }
+
+  // The cruise season as a calendar: each scheduled call (CruiseMapper) ticked when AIS saw it; AIS calls the published
+  // schedule doesn't have in orange.
+  _ptCruiseHtml(cr) {
+    if (!cr) return "";
+    const months = [...new Set([...cr.months, ...cr.calls.map((c) => { const d = new Date(c.day); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`; })])].sort();
+    const now = Date.now(), sched = cr.calls.filter((c) => !c.unscheduled), logFrom = cr.logFrom || 0;
+    const pre = (c) => !c.ais && !c.unscheduled && (c.arr || c.day + 86400000) < logFrom; // before the log started
+    const past = sched.filter((c) => (c.dep || c.day + 86400000) < now && !pre(c));
+    const seenPast = past.filter((c) => c.ais).length, extra = cr.calls.filter((c) => c.unscheduled).length;
+    const src = cr.source ? `<a href="${esc(cr.source)}" target="_blank" rel="noreferrer">CruiseMapper</a>` : "";
+    let h = `<div class="panel"><h4>Cruise calls <span class="muted" style="font-weight:400;text-transform:none;letter-spacing:0">· ${num(sched.length)} calls scheduled${src ? ` (${src})` : ""}${past.length ? `, AIS saw ${num(seenPast)} of the ${num(past.length)} since the log started` : ""}${extra ? `, plus ${num(extra)} not on the schedule` : ""}</span></h4>
+      <div class="ptkey"><span><i class="ok"></i>Scheduled, seen by AIS</span><span><i class="miss"></i>Scheduled, not seen (yet)</span><span><i class="pre"></i>Before the log started</span><span><i class="xtra"></i>Seen, not on the schedule</span></div>`;
+    if (!months.length) return h + `<div class="muted" style="font-size:.85em;padding:8px 0">${cr.source ? "No cruise calls this year yet." : "No published cruise schedule for this port (set HOME_PORT_CRUISEMAPPER), and no cruise calls logged yet."}</div></div>`;
+    const showMonths = this._ptAllMonths ? months : months.filter((m) => m >= `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, "0")}`).slice(0, 3);
+    for (const m of showMonths.length ? showMonths : months.slice(-2)) {
+      const [Y, M] = m.split("-").map(Number), first = new Date(Y, M - 1, 1), n = new Date(Y, M, 0).getDate(), lead = (first.getDay() + 6) % 7;
+      let cells = Array.from({ length: lead }, () => `<div class="ptday off"></div>`).join("");
+      for (let day = 1; day <= n; day++) {
+        const t = new Date(Y, M - 1, day).getTime(), list = cr.calls.filter((c) => c.day === t);
+        const today = new Date().toDateString() === new Date(t).toDateString();
+        cells += `<div class="ptday ${today ? "today" : ""}"><div class="dn">${day}</div>${list.map((c) => {
+          const cls = c.unscheduled ? "xtra" : c.ais ? "ok" : pre(c) ? "pre" : "miss";
+          const tip = [c.ship, c.line, c.arr ? `scheduled ${hhmm(c.arr)}–${c.dep ? hhmm(c.dep) : "?"}` : "", c.ais ? `AIS: ${hhmm(c.ais.arr)}–${c.ais.dep ? hhmm(c.ais.dep) : "in port"}, ${c.ais.berth}` : c.unscheduled ? "" : "not seen by AIS"].filter(Boolean).join("\n");
+          return `<div class="ptc ${cls}" title="${esc(tip)}" ${c.ais ? `data-pt="ves" data-v="${c.ais.mmsi}"` : ""}>${esc(c.ship)}</div>`;
+        }).join("")}</div>`;
+      }
+      h += `<div class="ptmonth"><div class="mh">${esc(first.toLocaleDateString([], { month: "long", year: "numeric" }))}</div><div class="ptcal">${["M", "T", "W", "T", "F", "S", "S"].map((x) => `<div class="wd">${x}</div>`).join("")}${cells}</div></div>`;
+    }
+    if (months.length > showMonths.length) h += `<button class="btn" style="margin-top:8px" data-pt="months">${this._ptAllMonths ? "Coming months only" : `All ${months.length} months`}</button>`;
+    return h + `<div class="muted" style="font-size:.75em;margin-top:6px">Scheduled times are the published ones (port local time); tap a seen call for the ship. CruiseMapper keeps only part of past months, so the comparison builds up as the season goes.</div></div>`;
   }
 
   // ---- tides --------------------------------------------------------------------------------

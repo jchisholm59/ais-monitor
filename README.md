@@ -79,6 +79,9 @@ Two pieces:
     weather...) lights up the moment that channel is on the air; **Scan** follows whoever is talking, **Lock** or a tap
     stays on one, **SQL** is the squelch, and **⊘** keeps a channel out of the scan (the weather broadcast never stops).
     See `sdr` in [Configuration](#configuration).
+  - **Port**: a log of the port calls at your home port (when each ship arrived, its berth, anchorage wait, time
+    alongside, departure, where it came from and where it went next), the numbers by hour, day, month and year, and the
+    regular services and cruise calendar worked out from it. See [Port](#port-calls-berths-and-schedule).
   - **Alerts**: phone alerts for **warships** and **cruise ships** (optionally Coast Guard ships) **entering a
     harbour**, and which harbours to watch; **tide alerts** before high and/or low tide at the Tides tab's stations.
     By Home Assistant, ntfy and/or email (Gmail).
@@ -149,6 +152,50 @@ the moon and spring or neap tides, in each place's local time. Sources, best fir
 By default each location gets the nearest CHS or NOAA station within 40 km, else the model. The pencil edits the list:
 search stations by name or code, places by name, or type `lat, lon`. The monitor fetches and caches all of this (CHS's
 certificate is from Entrust, which browsers no longer trust, so the card can't call it directly).
+
+## Port: calls, berths and schedule
+
+![Port tab at Halifax Harbour: ships in port now at their berths and anchorages, arrivals and departures by hour, lines, ships, berths and ports busiest first, and the log of port calls](docs/port.png)
+
+A **Port** tab that logs every port call at your home port and works out its numbers and its regular services, like
+adsb-monitor's [Local Airport tab](https://github.com/jchisholm59/adsb-monitor#local-airport-traffic-and-schedule) does for
+an airport. A call is a ship of 50 m or more (no tugs, pilots, fishing or pleasure craft) that comes into the port area
+and stops: alongside a berth or at anchor, from its own AIS reports (speed under half a knot for 10 minutes, or at once
+when it says it's moored or at anchor). Each stop is placed at the nearest berth, else an anchorage; moving between
+them (anchorage to berth, shifting berths) is still the same call, which ends when the ship leaves the area. Logged for
+each call, one JSON line in `data/port-<name>.jsonl`:
+- the ship (name, MMSI, IMO, type, flag, length) and its **line / operator** where the name tells it (MSC, Maersk,
+  CMA CGM, ZIM, Hapag-Lloyd, ACL, Oceanex, the car carriers and the cruise lines; bulk carriers and tankers stay "other"),
+- **arrived** (first stopped), **alongside** (first at a berth), **departed** (left its last berth), with every stop,
+  the **anchorage wait** before going alongside and the **time alongside**,
+- the **port it came from** and the **next port**, cleaned up from the AIS destination text (`CA HAL`, `USNYC>CAHAL`,
+  `HALIFAX NS`...) with the UN/LOCODE list: the destination it had before this one (the monitor keeps a ship's previous
+  destination), and the one it sets when it leaves.
+
+**Hour / Day / Month / Year** show the arrivals and departures per slot (tap a bar to zoom in, ‹ › for earlier and later),
+the ships in port now, and tables busiest first: lines, ships, berths and anchorages (with the average stay), ports
+from and to, and types, then the calls themselves. Filter by text (ship, IMO, line, port, berth, flag), line, berth or
+type (cargo, tankers, cruise, ferries, navy, government); tap a row to filter by it.
+
+![Port tab, Schedule: ships heading to Halifax by their AIS ETA, the liner services and ships that keep coming back, and the cruise calendar with CruiseMapper's published calls](docs/port-schedule.png)
+
+**Schedule** works out the regular traffic from the last 26 weeks of the log:
+- **Heading here**: every ship (anywhere, with `WORLDWIDE=true`) whose AIS destination is this port, by the ETA its crew
+  typed in, with its distance and when it would get here at its current speed.
+- **Liner services**: container lines run weekly loops with a different ship each week, so a service is a line's calls
+  on the same weekday whatever the ship (or, line not known, between the same two ports): the usual arrival time, stay,
+  berth, previous and next port, the ships seen on it, how many weeks it called and when it's next expected.
+- **Ships that keep coming back** (ferries, ro-ro, coastal tankers, feeders): by ship, how often, on which days, at
+  what time.
+- **Cruise calls**: a calendar of the season from [CruiseMapper](https://www.cruisemapper.com)'s published port schedule
+  (fetched once a day), each call ticked when AIS saw the ship in port, and AIS cruise calls the schedule doesn't have.
+
+There's no free archive of past AIS positions (OpenSky's history makes the Local Airport tab start full; nothing like it
+exists for ships), so the log builds up from the day the monitor starts logging: the services and the calendar fill in
+over a few weeks. Coverage is aisstream's: in Halifax each ship's position comes through every few minutes, so times are
+good to about 5–15 minutes; a call around a gap in coverage is marked ≈. Halifax's berths and anchorages are built in
+(from OpenStreetMap's terminal quays); for another port set `HOME_PORT_*` (see [Configuration](#env-monitor)): without
+berths, stops are listed as "at anchor" or by position.
 
 ## Harbour alerts
 A vessel "enters a harbour" when it crosses into a circle (6 nm by default) around one of your locations, having been
@@ -341,6 +388,13 @@ address out for 15 minutes. With no `ADMIN_PASSWORD`, nothing changes: no sign-i
 | `SDR_URL`, `SDR_CHANNELS` | none | The Listen panel (marine VHF, a [Pi-SDR](https://github.com/jchisholm59/Pi-SDR) receiver) for the dashboard and the add-on, without writing the card's `sdr` option: the receiver's address, and channels as `Name:MHz;...` with `:noscan` to leave one out of Scan, e.g. `Ch 16:156.8;Ch 12:156.6;WX 21B:161.65:noscan`. Blank: Ch 16, 13, 12 and 14. A card `sdr` option (or the add-on's `card_options`) wins. The browser plays the audio straight from the receiver, so it must be able to reach it (e.g. over Tailscale away from home) |
 | `CESIUM_TOKEN` | none | Cesium ion token for the Bridge tab, for everyone using the dashboard (and guests) |
 | `ADMIN_TRUSTED_IPS` | none | Addresses always treated as signed in (the HA add-on sets Home Assistant's ingress proxy) |
+| `TZ` | the system's | The port's time zone, e.g. `America/Halifax`: the Port tab's days and hours are local to the monitor |
+| `HOME_PORT_NAME`, `HOME_PORT_LAT`, `HOME_PORT_LON` | the first of `LOCATIONS` | The Port tab's port (each port keeps its own log). `HOME_PORT=off` turns the log off |
+| `HOME_PORT_RADIUS_NM` | `6` (Halifax `9`) | The port area: a ship that stops inside it is calling, and its call ends when it leaves |
+| `HOME_PORT_BERTHS`, `HOME_PORT_ANCHORAGES` | Halifax's built in | `Name:lat,lon,metres;...`: a circle around each terminal or anchorage. A stop is placed at the nearest berth whose circle it's in, else an anchorage |
+| `HOME_PORT_CODES` | Halifax `CAHAL,CAHFX` | UN/LOCODEs that mean this port in AIS destinations (besides the port's name and any port within its area) |
+| `HOME_PORT_MIN_LENGTH` | `50` | Smallest ship logged, m |
+| `HOME_PORT_CRUISEMAPPER` | Halifax `97`, else looked up by name | CruiseMapper's port number for the cruise calendar (the number in its port page's address), or `off` |
 | `PORT` | `7110` | |
 
 ### Card options
@@ -374,10 +428,14 @@ centred (inside the areas the monitor receives).
 | `GET / PUT /api/settings` | alert settings |
 | `GET /api/alerts` | last 100 alerts |
 | `POST /api/test-alert` | send a test notification |
+| `GET /api/port` | the home port, its berths and anchorages |
+| `GET /api/port/stats?period=hour\|day\|month\|year&at=&op=&grp=&berth=&q=` | the Port tab's numbers for the period containing `at` (ms): arrivals and departures per slot, lines, ships, berths, ports and types busiest first, the calls, and the ships in port now. Filters: `op` a line (`-` none), `grp` cargo / tanker / cruise / passenger / navy / gov / other, `berth`, `q` text |
+| `GET /api/port/schedule?days=182` | ships heading here, liner services, ships that keep coming back and the cruise calendar |
 | `GET /api/auth`, `POST /api/login` | with `ADMIN_PASSWORD`: whether this request is signed in; `{password}` → `{token}`, sent as `Authorization: Bearer <token>` (needed for settings, alerts, test alerts and changing locations) |
 
 ## Notes
 - Destinations and ETAs are typed in by the crew and are often stale or abbreviated (e.g. "CA HAL").
+- Port names: [UN/LOCODE](https://unece.org/trade/uncefact/unlocode) (UNECE), via [datasets/un-locode](https://github.com/datasets/un-locode), downloaded every 90 days. Cruise schedule: [CruiseMapper](https://www.cruisemapper.com).
 - Warships often switch AIS off or send little; many small boats have no AIS.
 - Anyone who can reach the monitor's port can read the vessel list. Without `ADMIN_PASSWORD` they can also change the
   alert settings and locations: keep it on your LAN or VPN, or set one (see [Sharing it with guests](#sharing-it-with-guests)).

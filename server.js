@@ -203,6 +203,11 @@ const isShip = (mmsi) => /^[2-7]\d{8}$/.test(String(mmsi));
 const vessels = new Map(); // mmsi -> vessel
 for (const v of readJson(VESSELS_FILE, [])) if (Date.now() - (v.staticAt || v.posAt || 0) < KEEP_STATIC_MS) vessels.set(v.mmsi, { ...v, track: v.track || [] });
 let stats = { connected: false, since: 0, messages: 0, lastMsg: 0, error: null, reconnects: 0 };
+// The Port tab: port calls at the home port (port.js).
+const port = require('./port')({
+  dataDir: DATA_DIR, env, num, log, readJson, writeJson, dist, classify, typeLabel, flagOf, vessels, locations: () => LOCATIONS,
+  ua: { 'User-Agent': 'ais-monitor (https://github.com/jchisholm59/ais-monitor)' },
+});
 
 function vessel(mmsi) {
   let v = vessels.get(mmsi);
@@ -241,6 +246,7 @@ function onPosition(v, p, meta) {
   }
   while (v.track.length && now - v.track[0][0] > TRACK_MS) v.track.shift();
   checkHarbours(v);
+  port.onPosition(v, now);
 }
 
 function onMessage(m) {
@@ -274,7 +280,13 @@ function onMessage(m) {
       if (body.ImoNumber) v.imo = body.ImoNumber;
       setDims(v, body.Dimension);
       if (body.MaximumStaticDraught) v.draught = body.MaximumStaticDraught;
-      v.dest = clean(body.Destination) || v.dest;
+      // The destination before this one (where it came from, for the Port tab), kept when it changes.
+      const dest = clean(body.Destination);
+      if (dest && v.dest && dest.replace(/\s+/g, '') !== v.dest.replace(/\s+/g, '')) {
+        v.prevDest = v.dest;
+        v.dest = dest;
+        port.onDest(v);
+      } else v.dest = dest || v.dest;
       const e = body.Eta || {};
       v.eta = e.Month && e.Day && e.Hour < 24 && e.Minute < 60 ? { m: e.Month, d: e.Day, h: e.Hour, min: e.Minute } : null;
       v.staticAt = Date.now();
@@ -393,6 +405,7 @@ function save() {
   for (const [k, v] of vessels) if (now - Math.max(v.staticAt || 0, v.posAt || 0) > KEEP_STATIC_MS) vessels.delete(k);
   // Names/types for everyone; tracks only near the locations (keeps the file small when worldwide).
   const near = (v) => v.lat !== undefined && LOCATIONS.some((l) => dist(l.lat, l.lon, v.lat, v.lon) < LOCATION_RADIUS * 1.5);
+  port.save();
   writeJson(VESSELS_FILE, [...vessels.values()].map(({ track, ...v }) => ({ ...v, track: now - (v.posAt || 0) < KEEP_POSITION_MS && near(v) ? track : [] })));
 }
 
@@ -984,6 +997,14 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(204, CORS);
     return res.end();
   }
+  if (p.startsWith('/api/port')) {
+    try {
+      if (await port.handle(req, res, url, sendJson)) return;
+    } catch (e) {
+      log('port:', e.stack || e.message);
+      return sendJson(res, { error: e.message }, 500);
+    }
+  }
   if (p.startsWith('/api/tides')) {
     try {
       if (await tidesApi(req, res, url, sendJson, body)) return;
@@ -1084,7 +1105,7 @@ const server = http.createServer(async (req, res) => {
   if (req.method === 'GET' && p.startsWith('/dist/cesium/')) return sendCesium(req, res, p.slice('/dist/cesium/'.length));
   if (req.method === 'GET' && /^\/(web|dist)\/[\w.-]+$/.test(p)) return sendFile(res, path.join(__dirname, p));
   if (req.method === 'GET' && p === '/card-config.json') return sendJson(res, { ...(CESIUM_TOKEN ? { cesium_token: CESIUM_TOKEN } : {}), ...(SDR ? { sdr: SDR } : {}), ...readJson(path.join(DATA_DIR, 'card.json'), {}) });
-  if (p === '/api') return sendJson(res, { service: 'ais-monitor', endpoints: ['/api/status', '/api/vessels?lat=&lon=&n=', '/api/vessel/<mmsi>', '/api/photo/<mmsi>', '/api/cruisemapper?name=', '/api/tides?station=', '/api/tides/stations?q=&lat=&lon=', '/api/tides/defaults', '/api/tides/saved', '/api/settings', '/api/alerts', '/api/test-alert', '/api/auth', '/api/login'] });
+  if (p === '/api') return sendJson(res, { service: 'ais-monitor', endpoints: ['/api/status', '/api/vessels?lat=&lon=&n=', '/api/vessel/<mmsi>', '/api/photo/<mmsi>', '/api/cruisemapper?name=', '/api/tides?station=', '/api/tides/stations?q=&lat=&lon=', '/api/tides/defaults', '/api/tides/saved', '/api/port', '/api/port/stats?period=&at=&op=&grp=&berth=&q=', '/api/port/schedule?days=', '/api/settings', '/api/alerts', '/api/test-alert', '/api/auth', '/api/login'] });
   sendJson(res, { error: 'not found' }, 404);
 });
 
