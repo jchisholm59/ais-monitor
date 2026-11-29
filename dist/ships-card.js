@@ -646,7 +646,7 @@ class ShipsCard extends HTMLElement {
         .fchips button ha-icon { --mdc-icon-size: 15px; color: var(--c); }
         .fchips button .n { color: var(--secondary-text-color); }
         .ptinfo { --mdc-icon-size: 15px; color: var(--secondary-text-color); cursor: pointer; vertical-align: -2px; margin-left: 2px; opacity: .6; } .ptinfo:hover { opacity: 1; color: var(--primary-color); }
-        .ptnow { font-size: .8em; font-weight: 600; padding: 1px 7px; border-radius: 999px; color: #2e7d32; background: color-mix(in srgb, #43a047 18%, transparent); }
+        .ptnow { font-size: .8em; font-weight: 600; padding: 1px 7px; border-radius: 999px; color: #43a047; background: color-mix(in srgb, #43a047 18%, transparent); }
         .ptkey { display: flex; gap: 12px; flex-wrap: wrap; font-size: .78em; color: var(--secondary-text-color); margin: 4px 0 8px; }
         .ptkey i.ok, .ptc.ok { background: color-mix(in srgb, #43a047 30%, transparent); } .ptkey i.miss, .ptc.miss { background: var(--divider-color); }
         .ptkey i.pre { border: 1px dashed var(--divider-color); } .ptc.pre { border: 1px dashed var(--divider-color); color: var(--secondary-text-color); }
