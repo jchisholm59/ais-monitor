@@ -333,9 +333,12 @@ function wakeGlb(L, B, kn) {
 // +X, centred, scaled to length 1 and beam 1 (height in proportion to the length), waterline at y = 0, then simplified
 // and compressed (meshopt, WebP textures). They sit next to this file as ship-<key>.glb, and each is stretched to the
 // vessel's own AIS length and beam. The built-in ship (shipGlb) stands in while one downloads, or if it can't.
+// `lift` (a fraction of the length) raises a model whose y = 0 sits too high on its hull: the tanker's main deck was
+// only 0.2 m above the water on a 184 m ship, so the 3D water's undulation (a metre or two) flooded it amidships;
+// 0.02 gives it ~4 m of freeboard, a loaded tanker's.
 const SHIP_MODELS = {
   container: { title: "Container Ship", by: "RM02", uid: "aaa41cca946b4a08bc08cf692b7757be" },
-  tanker: { title: "Tanker Ship", by: "ArtBlender", uid: "96ebf61af42b4062ae98a6ad848e1a25" },
+  tanker: { title: "Tanker Ship", by: "ArtBlender", uid: "96ebf61af42b4062ae98a6ad848e1a25", lift: 0.02 },
   lng: { title: "LNG Ship", by: "ArtBlender", uid: "fa335b96450d4344863bbf5d912a0288" },
   bulk: { title: "Bulk Carrier \u2013 TFCC Heritage", by: "Gwenael_Herve", uid: "e78b4f1fdc094a63bb7d6c24d8e7e7dd" },
   cruise: { title: "Cruise Ship", by: "farhad.Guli", uid: "bb782326932e4c179e34f3d6c8e36b86" },
@@ -899,18 +902,26 @@ export class Bridge {
     return { lat, lon, sog, cog, hdg, stale, age };
   }
 
-  // Water/quay surface height (ellipsoid metres), from the 3D tiles at full detail. scene.sampleHeight() reads
+  // Water surface height (ellipsoid metres), from the 3D tiles at full detail. scene.sampleHeight() reads
   // whatever coarse tiles happen to be loaded and can be off by kilometres (found in the cockpit view), so this waits
   // for the detailed tiles. Async; null when unknown.
-  async _surfaceAt(lat, lon) {
+  // Under a ship at a berth the tiles often hold the quay, the cranes or the real ship photographed there (ONE
+  // MANCHESTER at Fairview read 48 m above the water, so its bridge view sat among the cranes). So this also samples
+  // a ring around the vessel, just clear of its hull: the water is the lowest surface about, and its level is the
+  // mean of the readings within 3 m of the lowest (the 3D water itself undulates by a metre or two).
+  async _surfaceAt(lat, lon, len = 0) {
     const C = this.C, scene = this.w?.scene;
     if (!scene) return null;
     try {
-      const pos = [C.Cartographic.fromDegrees(lon, lat)];
+      const r = Math.max(30, 0.6 * len), dLat = r / 111_000, dLon = r / (111_000 * Math.cos((lat * Math.PI) / 180));
+      const pos = [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1], [0.7, 0.7], [0.7, -0.7], [-0.7, 0.7], [-0.7, -0.7]].map(([n, e]) =>
+        C.Cartographic.fromDegrees(lon + e * dLon, lat + n * dLat));
       const exclude = [this.points, this.labels, this.bbs, this.model, this.wake, ...[...(this._models?.values() || [])].map((e) => e.model)].filter(Boolean); // not the ship itself
       const out = this.tiles ? await scene.sampleHeightMostDetailed(pos, exclude) : await C.sampleTerrainMostDetailed(scene.terrainProvider, pos);
-      const h = out?.[0]?.height;
-      return fin(h) ? h : null;
+      const hs = (out || []).map((c) => c?.height).filter((h) => fin(h) && h > -150 && h < 600);
+      if (!hs.length) return null;
+      const low = Math.min(...hs), near = hs.filter((h) => h - low < 3);
+      return near.reduce((a, b) => a + b, 0) / near.length;
     } catch (e) {
       return null;
     }
@@ -934,13 +945,13 @@ export class Bridge {
     }
     const v = entry.v;
     const p = this._pos(entry, now);
-    // Water (or quay) surface under the vessel; tide and waves aren't in the tiles, so this is mean sea level-ish.
+    // Water surface around the vessel; tide and waves aren't in the tiles, so this is mean sea level-ish.
     // Sampled every 2 s (async). A ship is on the water, so anything far from sea level is junk (lakes and rivers
     // reach a few hundred metres at most).
     if (!this._surfBusy && now - (this._surfMs || 0) > 2000) {
       this._surfMs = now;
       this._surfBusy = true;
-      this._surfaceAt(p.lat, p.lon).then((g) => {
+      this._surfaceAt(p.lat, p.lon, shipSize(v, shipKind(v))[0]).then((g) => {
         this._surfBusy = false;
         if (g != null && g > -150 && g < 600) this._surfaceT = g;
       });
@@ -1026,7 +1037,9 @@ export class Bridge {
     const mk = this.opts.models === false ? null : modelKey(kind, v, L);
     const real = mk && this._model(mk);
     if (real?.model) {
-      real.model.modelMatrix = C.Matrix4.multiplyByScale(frame, new C.Cartesian3(L, B, L), new C.Matrix4());
+      const lift = (SHIP_MODELS[mk]?.lift || 0) * L;
+      const at = lift ? C.Matrix4.multiplyByTranslation(frame, new C.Cartesian3(0, 0, lift), this._lm || (this._lm = new C.Matrix4())) : frame;
+      real.model.modelMatrix = C.Matrix4.multiplyByScale(at, new C.Cartesian3(L, B, L), new C.Matrix4());
       real.model.show = true; // also while it loads (a hidden model isn't loaded)
     }
     const shown = real?.model?.ready;
