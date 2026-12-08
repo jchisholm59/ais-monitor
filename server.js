@@ -1,7 +1,8 @@
 'use strict';
-// AIS monitor: keeps a live table of vessels from aisstream.io (a free, keyed AIS websocket feed) for an area, and
-// serves the ones closest to a chosen location, classified (military, government, commercial, service, fishing,
-// private…), to the Home Assistant Ships card. The key stays here: aisstream doesn't allow browser connections.
+// AIS monitor: keeps a live table of vessels from an aisstream.io-style AIS websocket feed (Open Waters, free token;
+// aisstream.io itself until it shuts down on 31 December 2026) for an area, and serves the ones closest to a chosen
+// location, classified (military, government, commercial, service, fishing, private…), to the Home Assistant Ships
+// card. The key stays here.
 // No dependencies (Node 22's built-in WebSocket). Vessel details and last positions persist in data/.
 
 const http = require('http');
@@ -22,7 +23,15 @@ const envUrl = (k, d = '', scheme = 'http') => {
 };
 const num = (k, d) => (env(k) !== '' && Number.isFinite(Number(env(k))) ? Number(env(k)) : d);
 const PORT = num('PORT', 7110);
-const KEY = env('AISSTREAM_KEY');
+// The AIS feed. Open Waters (openwaters.io/ais) serves aisstream.io's wire format at /v0/stream, so the two share
+// this code. AIS_KEY is an Open Waters token (ak1…); an older AISSTREAM_KEY still works and, unless AIS_URL says
+// otherwise, keeps using aisstream.io until its shutdown (an aisstream key can't open an Open Waters stream).
+const KEY = env('AIS_KEY', env('AISSTREAM_KEY'));
+const OPENWATERS_URL = 'wss://ais.openwaters.io/v0/stream', AISSTREAM_URL = 'wss://stream.aisstream.io/v0/stream';
+const AIS_URL = env('AIS_URL') || (!env('AIS_KEY') && env('AISSTREAM_KEY') && !/^ak1/i.test(KEY) ? AISSTREAM_URL : OPENWATERS_URL);
+const PROVIDER = /openwaters\.io/.test(AIS_URL) ? 'Open Waters' : /aisstream\.io/.test(AIS_URL) ? 'aisstream.io' : new URL(AIS_URL).hostname;
+const AISSTREAM_GONE = Date.parse('2027-01-01T00:00:00Z');
+const USER_AGENT = `ais-monitor/${require('./package.json').version} (+https://github.com/jchisholm59/ais-monitor)`;
 const AREA = { lat: num('AREA_LAT', NaN), lon: num('AREA_LON', NaN), radius: num('AREA_RADIUS_NM', 100) };
 // Quick-pick locations for the card: "Name:lat,lon;Name:lat,lon". The first is the default.
 const LOCATIONS = env('LOCATIONS')
@@ -48,9 +57,12 @@ for (const f of [LOCATIONS_FILE, path.join(__dirname, 'data', 'locations.json')]
   } catch (e) {}
 }
 const LOCATION_RADIUS = num('LOCATION_RADIUS_NM', 40);
-// WORLDWIDE=true: receive every vessel aisstream has (~135 messages/s, ~6.5 GB/day); the locations still serve the
-// card's location list and the harbour alerts.
+// WORLDWIDE=true: receive every vessel the feed has (~135 messages/s, ~6.5 GB/day); the locations still serve the
+// card's location list and the harbour alerts. An Open Waters personal token is limited to 400 square degrees and
+// refuses the world box: then this falls back to the locations' boxes (worldDenied) and says so in the status.
 const WORLDWIDE = /^(1|true|yes)$/i.test(env('WORLDWIDE'));
+let worldDenied = false;
+const worldwide = () => WORLDWIDE && !worldDenied;
 const AREAS = [];
 function computeAreas() {
   AREAS.splice(0, AREAS.length, ...(Number.isFinite(AREA.lat) ? [AREA] : []), ...LOCATIONS.map((l) => ({ lat: l.lat, lon: l.lon, radius: LOCATION_RADIUS })));
@@ -306,15 +318,22 @@ function onMessage(m) {
   }
 }
 
-// ---- aisstream connection -----------------------------------------------------
+// ---- AIS feed connection (aisstream.io wire format) ---------------------------
 
 let ws = null, backoff = 5000, connectAt = 0, retryPending = false;
 function boxOf(a) {
   const dLat = a.radius / 60, dLon = a.radius / (60 * Math.cos(a.lat * RAD));
   return [[a.lat - dLat, a.lon - dLon], [a.lat + dLat, a.lon + dLon]];
 }
+// Square degrees the boxes cover (Open Waters' area limit: 400 for a personal token).
+const boxArea = (b) => Math.abs(b[1][0] - b[0][0]) * Math.abs(b[1][1] - b[0][1]);
 function subscribe() {
-  ws.send(JSON.stringify({ APIKey: KEY, BoundingBoxes: WORLDWIDE ? [[[-90, -180], [90, 180]]] : AREAS.map(boxOf),
+  const boxes = worldwide() ? [[[-90, -180], [90, 180]]] : AREAS.map(boxOf);
+  if (!worldwide() && PROVIDER === 'Open Waters') {
+    const sq = Math.round(boxes.reduce((t, b) => t + boxArea(b), 0));
+    if (sq > 400) log(`the areas cover ${sq} square degrees; an Open Waters personal token allows 400 (smaller LOCATION_RADIUS_NM / AREA_RADIUS_NM, or fewer locations)`);
+  }
+  ws.send(JSON.stringify({ APIKey: KEY, BoundingBoxes: boxes,
     FilterMessageTypes: ['PositionReport', 'StandardClassBPositionReport', 'ExtendedClassBPositionReport', 'ShipStaticData', 'StaticDataReport'] }));
 }
 
@@ -339,31 +358,41 @@ function editLocations(op, b) {
   }
   writeJson(LOCATIONS_FILE, LOCATIONS);
   computeAreas();
-  if (!WORLDWIDE && ws?.readyState === 1) subscribe();
+  if (!worldwide() && ws?.readyState === 1) subscribe();
   return LOCATIONS;
 }
 
 function connect() {
-  if (!KEY) return (stats.error = 'AISSTREAM_KEY is not set in .env');
+  if (!KEY) return (stats.error = 'AIS_KEY is not set in .env (a free token from https://openwaters.io/ais/token/)');
+  if (AIS_URL === AISSTREAM_URL && Date.now() >= AISSTREAM_GONE)
+    return (stats.error = 'aisstream.io shut down on 31 December 2026: get a free token at https://openwaters.io/ais/token/ and set AIS_KEY in .env');
   if (!AREAS.length && !WORLDWIDE) return (stats.error = 'Set LOCATIONS (or AREA_LAT / AREA_LON, or WORLDWIDE=true) in .env');
   retryPending = false;
   connectAt = Date.now();
-  const sock = (ws = new WebSocket('wss://stream.aisstream.io/v0/stream'));
+  // Open Waters asks every client to name itself (Node's WebSocket takes headers as an extension).
+  const sock = (ws = new WebSocket(AIS_URL, { headers: { 'User-Agent': USER_AGENT } }));
   ws.onopen = () => {
     // Must subscribe within 3 s of connecting.
     subscribe();
     Object.assign(stats, { connected: true, since: Date.now(), error: null });
-    backoff = 5000;
-    log('connected to aisstream');
+    log(`connected to ${PROVIDER}${worldwide() ? ' (worldwide)' : ''}`);
   };
   ws.onmessage = async (e) => {
     try {
       const m = JSON.parse(typeof e.data === 'string' ? e.data : await e.data.text());
       if (m.error) {
         stats.error = m.error;
-        log('aisstream error:', m.error);
+        log(`${PROVIDER} error:`, m.error);
+        // A key whose area limit is smaller than the world: carry on with the locations' boxes.
+        if (WORLDWIDE && !worldDenied && /bounding box/i.test(m.error) && AREAS.length) {
+          worldDenied = true;
+          log('this key cannot receive the whole world; using the locations\' areas instead (WORLDWIDE ignored)');
+        }
         return;
       }
+      // Only real data resets the retry delay: a refused key opens fine, then closes (Open Waters: 20 connects/min).
+      backoff = 5000;
+      if (m.MessageType === 'SubscriptionConfirmation') return;
       onMessage(m);
     } catch (err) {}
   };
@@ -371,7 +400,7 @@ function connect() {
     if (sock !== ws) return; // an abandoned socket (see the watchdog below)
     stats.connected = false;
     stats.reconnects++;
-    log(`aisstream closed; reconnecting in ${backoff / 1000} s`);
+    log(`${PROVIDER} closed; reconnecting in ${backoff / 1000} s`);
     retryPending = true;
     setTimeout(connect, backoff);
     backoff = Math.min(backoff * 2, 300_000);
@@ -380,7 +409,7 @@ function connect() {
     stats.error = e?.message || 'websocket error';
   };
 }
-// aisstream sometimes goes quiet without closing; reconnect if nothing for 5 minutes.
+// The feed sometimes goes quiet without closing; reconnect if nothing for 5 minutes.
 // And a failed handshake ("non-101 status code") can end with an error but no close event, so no retry was ever
 // scheduled (silent from 15 to 19 October 2026): if a connect attempt hasn't opened within 2 minutes, start another.
 setInterval(() => {
@@ -1019,7 +1048,8 @@ const server = http.createServer(async (req, res) => {
   if (p === '/api/status' || p === '/api/config') {
     const live = [...vessels.values()].filter((v) => v.posAt && Date.now() - v.posAt < KEEP_POSITION_MS).length;
     return sendJson(res, {
-      ok: stats.connected && Date.now() - stats.lastMsg < 120_000, ...stats, key: !!KEY, worldwide: WORLDWIDE, areas: AREAS,
+      ok: stats.connected && Date.now() - stats.lastMsg < 120_000, ...stats, key: !!KEY, provider: PROVIDER, worldwide: worldwide(),
+      ...(worldDenied && { worldwideDenied: true }), areas: AREAS,
       locations: LOCATIONS, closest: CLOSEST, vessels: live, known: vessels.size,
     });
   }

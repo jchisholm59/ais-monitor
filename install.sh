@@ -2,7 +2,7 @@
 # ais-monitor installer: checks Node 22+, sets up .env (asks for the key settings), and runs the monitor under pm2
 # so it starts on boot. Safe to run again: it keeps an existing .env unless you choose to change it.
 #   ./install.sh            interactive
-#   ./install.sh --yes      use the defaults / existing .env, no questions (set AISSTREAM_KEY=... etc. in the environment)
+#   ./install.sh --yes      use the defaults / existing .env, no questions (set AIS_KEY=... etc. in the environment)
 set -euo pipefail
 cd "$(dirname "$0")"
 NAME=ais-monitor PORT_DEFAULT=7110 YES=0
@@ -57,17 +57,18 @@ else
 fi
 if [[ "${change,,}" == y* ]] || [ ! -s .env ] || [ $YES = 1 -a ! -f .env.installed ]; then
   cur() { sed -n "s/^$1=//p" .env | head -1; }
-  AISSTREAM_KEY=${AISSTREAM_KEY:-$(cur AISSTREAM_KEY)}; LOCATIONS=${LOCATIONS:-$(cur LOCATIONS)}
+  AIS_KEY=${AIS_KEY:-$(cur AIS_KEY)}; LOCATIONS=${LOCATIONS:-$(cur LOCATIONS)}
   NTFY_URL=${NTFY_URL:-$(cur NTFY_URL)}; HA_WEBHOOK=${HA_WEBHOOK:-$(cur HA_WEBHOOK)}; PORT=${PORT:-$(cur PORT)}
-  echo "An aisstream.io API key is free: sign in at https://aisstream.io, then API Keys."
-  ask AISSTREAM_KEY "aisstream.io API key" "$AISSTREAM_KEY"
+  echo "An Open Waters AIS token is free: https://openwaters.io/ais/token/ (one click, no account)."
+  [ -z "$AIS_KEY" ] && [ -n "$(cur AISSTREAM_KEY)" ] && echo "(Your aisstream.io key works until aisstream shuts down on 31 December 2026.)"
+  ask AIS_KEY "Open Waters token (ak1...)" "$AIS_KEY"
   ask LOCATIONS "Places to watch, as Name:lat,lon;Name:lat,lon (the first is the default)" "$LOCATIONS"
   ask NTFY_URL "ntfy topic URL for phone alerts without Home Assistant (blank: none)" "$NTFY_URL"
   ask HA_WEBHOOK "Home Assistant webhook URL for phone alerts (blank: none)" "$HA_WEBHOOK"
   ask PORT "Port for the dashboard" "${PORT:-$PORT_DEFAULT}"
-  [ -n "$AISSTREAM_KEY" ] || echo "Note: without AISSTREAM_KEY no ships will arrive. Add it to .env later."
+  [ -n "$AIS_KEY" ] || [ -n "$(cur AISSTREAM_KEY)" ] || echo "Note: without AIS_KEY no ships will arrive. Add it to .env later."
   NTFY_URL=$(withscheme "$NTFY_URL" https); HA_WEBHOOK=$(withscheme "$HA_WEBHOOK")
-  setenv AISSTREAM_KEY "$AISSTREAM_KEY"; setenv LOCATIONS "$LOCATIONS"; setenv NTFY_URL "$NTFY_URL"; setenv HA_WEBHOOK "$HA_WEBHOOK"; setenv PORT "$PORT"
+  setenv AIS_KEY "$AIS_KEY"; setenv LOCATIONS "$LOCATIONS"; setenv NTFY_URL "$NTFY_URL"; setenv HA_WEBHOOK "$HA_WEBHOOK"; setenv PORT "$PORT"
   touch .env.installed
 fi
 chmod 600 .env

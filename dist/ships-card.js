@@ -1,5 +1,5 @@
 // Ships card for Home Assistant (custom:ships-card). See README.md.
-// The vessels closest to a chosen location from ais-monitor (AIS via aisstream.io), on a map, in a sortable list and
+// The vessels closest to a chosen location from ais-monitor (AIS via Open Waters, aisstream.io before 2027), on a map, in a sortable list and
 // one at a time, classified as military, government, commercial, service, fishing or private.
 // Tides tab: Canadian Hydrographic Service tides at the locations (tides-card.js, loaded by the card; the monitor relays
 // CHS, whose certificate browsers no longer trust).
@@ -685,7 +685,7 @@ class ShipsCard extends HTMLElement {
             <div class="pop" id="pop"></div>
             <div class="fpanel" id="fpanel"></div>
             <div class="legend">${CLASSES.slice(0, 6).map(([, l, , col]) => `<span><i style="background:${col}"></i>${l}</span>`).join("")}<span>● stopped</span><span>▲ moving</span><span id="inview"></span></div>
-            <div class="attr">AIS: aisstream.io · Esri, Maxar, Earthstar Geographics, HERE, Garmin, © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a></div>
+            <div class="attr">AIS: <a id="aisp" href="https://openwaters.io/ais/" target="_blank" rel="noreferrer">Open Waters</a> · Esri, Maxar, Earthstar Geographics, HERE, Garmin, © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a></div>
           </div>
         </div>
         <div class="pane" id="p-list">
@@ -1591,7 +1591,11 @@ class ShipsCard extends HTMLElement {
     }
     sel.value = this._loc.startsWith("pt:") ? this._loc : cur?.name || "";
     this.$("meta").dataset.ww = s?.worldwide ? "1" : "";
-    this.$("meta").innerHTML = s ? `<span>${num(s.vessels)} vessels ${s.worldwide ? "worldwide" : "in the area"}</span><span>${s.ok ? "● live" : "○"} aisstream</span>` : "";
+    this.$("meta").innerHTML = s ? `<span>${num(s.vessels)} vessels ${s.worldwide ? "worldwide" : "in the area"}</span><span>${s.ok ? "● live" : "○"} ${esc(s.provider || "aisstream.io")}</span>` : "";
+    if (s?.provider && this.$("aisp")) {
+      this.$("aisp").textContent = s.provider;
+      this.$("aisp").href = /aisstream/.test(s.provider) ? "https://aisstream.io" : /open waters/i.test(s.provider) ? "https://openwaters.io/ais/" : "#";
+    }
     this.$("n-list").textContent = this._vessels?.length || "";
     const v = this._sel && (this._byMmsi?.get(this._sel) || this._selData);
     this.$("n-vessel").textContent = v ? v.name || v.mmsi : "";
@@ -2082,5 +2086,5 @@ window.customCards = window.customCards || [];
 window.customCards.push({
   type: "ships-card",
   name: "Ships",
-  description: "AIS vessels closest to a location (from ais-monitor / aisstream.io): map, list and vessel details, classified.",
+  description: "AIS vessels closest to a location (from ais-monitor / Open Waters AIS): map, list and vessel details, classified.",
 });

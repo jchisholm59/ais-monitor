@@ -38,7 +38,7 @@ Two pieces:
 - **`ships-card`**: a Lovelace card. The header has a **location list** (the list is measured from it; *Manage
   locations…* adds places by name search or the map centre, removes them and picks the default) and a **vessel search**
   (name, MMSI, IMO or callsign; flies the map to it). Tabs:
-  - **Map**: every vessel in view as you pan and zoom (with `WORLDWIDE=true`, anywhere aisstream covers; thinned
+  - **Map**: every vessel in view as you pan and zoom (with `WORLDWIDE=true` and a key that allows it, anywhere the feed covers; thinned
     to the largest 1,500 when zoomed far out), as hulls pointing along their course when moving and dots when moored or
     at anchor, coloured by class, with range rings around the location, a class filter and a **satellite** button (satellite imagery by default; it switches to a plain gray map and back). The filter also shows **wrecks**: 43 major shipwrecks and naval losses (Titanic, Lusitania, the Halifax Explosion, Empress of Ireland, Sable Island's "Graveyard of the Atlantic", Hood, Bismarck, Arizona, Yamato…), each with its date, lives lost and story; positions marked approximate where the exact site isn't public. Tap one for a popup and its
     recent track.
@@ -86,9 +86,16 @@ Two pieces:
     harbour**, and which harbours to watch; **tide alerts** before high and/or low tide at the Tides tab's stations.
     By Home Assistant, ntfy and/or email (Gmail).
 - **`ais-monitor`**: a small always-on Node service (no dependencies) that holds one connection to
-  [aisstream.io](https://aisstream.io), a free AIS feed that needs a key. It keeps a table of every vessel heard in
-  the areas you choose, and serves the closest ones to the card. Your key stays on your server; aisstream doesn't
-  allow browser connections anyway.
+  [Open Waters AIS](https://openwaters.io/ais/), a free AIS feed that needs a token (it speaks aisstream.io's
+  format; aisstream.io itself, which this used until 1.22, shuts down on 31 December 2026). It keeps a table of every
+  vessel heard in the areas you choose, and serves the closest ones to the card. Your token stays on your server.
+
+> **aisstream.io is shutting down on 31 December 2026** and no longer issues keys. From 1.23 the monitor uses
+> [Open Waters](https://openwaters.io/ais/) instead: get a free token at
+> [openwaters.io/ais/token](https://openwaters.io/ais/token/) (one click, no account), put it in `.env` as
+> `AIS_KEY=ak1…` (the add-on: *AIS key*) and restart. An existing `AISSTREAM_KEY` keeps working until the shutdown.
+> A free token covers up to 400 square degrees (e.g. 20° × 20°), plenty for a coast's worth of harbours, but not
+> `WORLDWIDE=true`: with a personal token the monitor falls back to your locations' areas and says so in its status.
 
 ## Three ways to use it
 | | In Home Assistant | As a Home Assistant add-on | On its own |
@@ -125,11 +132,11 @@ From the AIS ship type each vessel broadcasts, plus its name:
 Flags come from the MMSI's country digits (316 Canada, 338/366–369 USA, 232–235 UK, 636 Liberia, 538 Marshall Islands,
 351–357 Panama…).
 
-**Coverage:** aisstream is built from shore-based receivers, so busy coasts (Europe, North America, parts of Asia) are
+**Coverage:** the feed is built from shore-based receivers (Open Waters pools AISHub, national feeds and volunteers), so busy coasts (Europe, North America, parts of Asia) are
 well covered out to roughly 40–60 nm, and the open ocean mostly isn't. Apps that show ships mid-ocean add paid
 satellite AIS.
 
-**Patience:** ships send their name and type only every 6 minutes, and aisstream is built from volunteer receivers,
+**Patience:** ships send their name and type only every 6 minutes, and the feed is built from volunteer receivers,
 so a newly seen vessel shows as "Waiting for details" for a while. The monitor remembers names and types for 30
 days, so the picture fills in over the first hours and stays filled. Many small craft (class B transponders) never
 send a type.
@@ -192,7 +199,7 @@ type (cargo, tankers, cruise, ferries, navy, government); tap a row to filter by
 
 There's no free archive of past AIS positions (OpenSky's history makes the Local Airport tab start full; nothing like it
 exists for ships), so the log builds up from the day the monitor starts logging: the services and the calendar fill in
-over a few weeks. Coverage is aisstream's: in Halifax each ship's position comes through every few minutes, so times are
+over a few weeks. Coverage is the AIS feed's: in Halifax each ship's position comes through every few minutes, so times are
 good to about 5–15 minutes; a call around a gap in coverage is marked ≈. Halifax's berths and anchorages are built in
 (from OpenStreetMap's terminal quays); for another port set `HOME_PORT_*` (see [Configuration](#env-monitor)): without
 berths, stops are listed as "at anchor" or by position.
@@ -265,8 +272,9 @@ alert replaces its last one on the phone. Example:
 Times are the station's local time. The monitor checks once a minute, from the same cached predictions as the Tides tab.
 
 ## Requirements
-- A free **aisstream.io** API key: sign in at aisstream.io, then *API Keys*. A key allows only a limited number of
-  simultaneous connections, so run one monitor per key.
+- A free **Open Waters** token: [openwaters.io/ais/token](https://openwaters.io/ais/token/) (one click, no account;
+  you accept their contributor agreement). A personal token allows 2 streams at 50 messages/s and 400 square degrees
+  of area, so run one monitor per token.
 - **Home Assistant** for the card, **or** nothing: the monitor serves the dashboard itself and can send alerts through
   ntfy (see [Without Home Assistant](#without-home-assistant)).
 - Optional, for **Listen**: a [Pi-SDR](https://github.com/jchisholm59/Pi-SDR) receiver (an SDRplay RSPduo on a
@@ -278,7 +286,7 @@ Times are the station's local time. The monitor checks once a minute, from the s
 
 ### 1. The monitor
 **Quick:** clone it and run the installer. It checks Node.js 22+, installs pm2 if needed, asks for the main settings
-(aisstream.io key, your locations, ntfy and/or HA webhook), writes them to `.env`, and starts the monitor under pm2 so it survives reboots:
+(Open Waters token, your locations, ntfy and/or HA webhook), writes them to `.env`, and starts the monitor under pm2 so it survives reboots:
 ```bash
 git clone https://github.com/jchisholm59/ais-monitor.git
 cd ais-monitor && ./install.sh
@@ -369,11 +377,13 @@ address out for 15 minutes. With no `ADMIN_PASSWORD`, nothing changes: no sign-i
 ### `.env` (monitor)
 | Variable | Default | |
 |---|---|---|
-| `AISSTREAM_KEY` | none | Your aisstream.io key |
+| `AIS_KEY` | none | Your Open Waters token (`ak1…`), from [openwaters.io/ais/token](https://openwaters.io/ais/token/) |
+| `AIS_URL` | Open Waters | The feed's websocket, any service speaking aisstream.io's format. Default `wss://ais.openwaters.io/v0/stream` |
+| `AISSTREAM_KEY` | none | Older setups: an aisstream.io key, used with aisstream.io until it shuts down on 31 December 2026 (when there's no `AIS_KEY`) |
 | `LOCATIONS` | none | `Name:lat,lon;Name:lat,lon`. The starting places the card can list the closest vessels to; the first is the default. Once edited in the card they're kept in `locations.json` in `DATA_DIR` (default `./data`; the HA add-on's storage) |
 | `LOCATION_RADIUS_NM` | `40` | AIS is received for a box this size around each location |
 | `AREA_LAT`, `AREA_LON`, `AREA_RADIUS_NM` | none, `100` | Optional wider area to receive as well |
-| `WORLDWIDE` | `false` | `true`: receive every vessel aisstream has (about 100–150 messages/s, ~6.5 GB/day download, ~100–200 MB RAM). Otherwise only the boxes around your locations |
+| `WORLDWIDE` | `false` | `true`: receive every vessel the feed has (about 100–150 messages/s, ~6.5 GB/day download, ~100–200 MB RAM). Otherwise only the boxes around your locations. Needs a key without an area limit: an Open Waters personal token is refused the world box, and the monitor then uses your locations' boxes |
 | `CLOSEST` | `50` | Default number of closest vessels |
 | `HA_WEBHOOK` | none | HA webhook URL for phone alerts |
 | `NTFY_URL` | none | ntfy topic URL for phone alerts without HA, e.g. `https://ntfy.sh/<long-random-topic>`. With neither this nor `HA_WEBHOOK`, alerts are only logged |
@@ -439,7 +449,7 @@ centred (inside the areas the monitor receives).
 - Warships often switch AIS off or send little; many small boats have no AIS.
 - Anyone who can reach the monitor's port can read the vessel list. Without `ADMIN_PASSWORD` they can also change the
   alert settings and locations: keep it on your LAN or VPN, or set one (see [Sharing it with guests](#sharing-it-with-guests)).
-- Map: Esri World Gray Canvas and World Imagery (Esri, Maxar, Earthstar Geographics, HERE, Garmin, © OpenStreetMap contributors). AIS data: aisstream.io.
+- Map: Esri World Gray Canvas and World Imagery (Esri, Maxar, Earthstar Geographics, HERE, Garmin, © OpenStreetMap contributors). AIS data: [Open Waters AIS](https://openwaters.io/ais/) (AISHub, volunteer receivers under ODbL, national feeds; see its [sources and credits](https://openwaters.io/ais/)); aisstream.io until 31 December 2026.
 
 ## License
 MIT
