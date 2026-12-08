@@ -335,11 +335,12 @@ function wakeGlb(L, B, kn) {
 // vessel's own AIS length and beam. The built-in ship (shipGlb) stands in while one downloads, or if it can't.
 // `lift` (a fraction of the length) raises a model whose y = 0 sits too high on its hull: the tanker's main deck was
 // only 0.2 m above the water on a 184 m ship, so the 3D water's undulation (a metre or two) flooded it amidships;
-// 0.02 gives it ~4 m of freeboard, a loaded tanker's.
+// 0.02 gives it ~4 m of freeboard, a loaded tanker's. Measured for all 14 (deck at the side, as a share of the length;
+// real ships ~2-5 %): tug 0.7 % (+0.03 -> ~1.1 m on 30 m), LNG 2.4 % (+0.01 -> ~10 m on 290 m); the rest 3-15 %.
 const SHIP_MODELS = {
   container: { title: "Container Ship", by: "RM02", uid: "aaa41cca946b4a08bc08cf692b7757be" },
   tanker: { title: "Tanker Ship", by: "ArtBlender", uid: "96ebf61af42b4062ae98a6ad848e1a25", lift: 0.02 },
-  lng: { title: "LNG Ship", by: "ArtBlender", uid: "fa335b96450d4344863bbf5d912a0288" },
+  lng: { title: "LNG Ship", by: "ArtBlender", uid: "fa335b96450d4344863bbf5d912a0288", lift: 0.01 },
   bulk: { title: "Bulk Carrier \u2013 TFCC Heritage", by: "Gwenael_Herve", uid: "e78b4f1fdc094a63bb7d6c24d8e7e7dd" },
   cruise: { title: "Cruise Ship", by: "farhad.Guli", uid: "bb782326932e4c179e34f3d6c8e36b86" },
   ferry_small: { title: "Sydney Emerald-Class ferry", by: "TheOminousDuck", uid: "8b39b8957231420d919b60febb627bd5" },
@@ -349,7 +350,7 @@ const SHIP_MODELS = {
   sail: { title: "Sailboat", by: "sergeif", uid: "76d0b1e24be14d2f9a524bfce3001aeb" },
   yacht: { title: "Frickie's yacht", by: "dannzjs", uid: "1afd320662384bc0910f1778e9cb5eae" },
   runabout: { title: "bateau RIVA boat", by: "maxipub", uid: "91f0f11ba42b4000abf788d54d73b9b1" },
-  tug: { title: "40ft Tugboat", by: "Potater_King", uid: "0555e3e0c1be4080a2ba6731b801f8da" },
+  tug: { title: "40ft Tugboat", by: "Potater_King", uid: "0555e3e0c1be4080a2ba6731b801f8da", lift: 0.03 },
   fishing: { title: "Fishing Ship", by: "crazyyuan", uid: "f791868a8b5f4996a49a3c8cd99336f6" },
 };
 const MODELS_KEPT = 4;
