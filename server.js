@@ -226,11 +226,15 @@ function vessel(mmsi) {
   if (!v) vessels.set(mmsi, (v = { mmsi, track: [] }));
   return v;
 }
+// AIS dimensions are the GPS antenna's distances to the bow (A), stern (B), port (C) and starboard (D). Their sums are
+// the length and beam; the parts themselves (`ant`) say where on the hull the reported position is, so the 3D views
+// can put the hull around it rather than centred on it (the antenna is usually on the bridge, often near the stern).
 function setDims(v, d) {
   if (!d) return;
   const L = (d.A || 0) + (d.B || 0), B = (d.C || 0) + (d.D || 0);
   if (L > 0 && L < 500) v.length = L;
   if (B > 0 && B < 80) v.beam = B;
+  if (L > 0 && L < 500 && d.A > 0 && d.B > 0) v.ant = [d.A, d.B, B > 0 && B < 80 ? d.C || 0 : 0, B > 0 && B < 80 ? d.D || 0 : 0];
 }
 function setName(v, n) {
   n = clean(n);
@@ -967,7 +971,7 @@ function publicVessel(v, c) {
   const k = classify(v);
   const out = {
     mmsi: v.mmsi, name: v.name || '', callsign: v.callsign || '', imo: v.imo || null, type: v.type ?? null, typeLabel: typeLabel(v.type),
-    cls: k.cls, sub: k.sub, navy: k.navy || null, flag: flagOf(v.mmsi), length: v.length || null, beam: v.beam || null, draught: v.draught || null,
+    cls: k.cls, sub: k.sub, navy: k.navy || null, flag: flagOf(v.mmsi), length: v.length || null, beam: v.beam || null, ant: v.ant || null, draught: v.draught || null,
     dest: v.dest || '', eta: v.eta || null, lat: v.lat, lon: v.lon, sog: v.sog ?? null, cog: v.cog ?? null, hdg: v.hdg ?? null,
     status: v.status ?? null, classB: !!v.classB, posAge: v.posAt ? Math.round((Date.now() - v.posAt) / 1000) : null,
     staticAge: v.staticAt ? Math.round((Date.now() - v.staticAt) / 1000) : null,

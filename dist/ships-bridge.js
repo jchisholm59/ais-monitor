@@ -359,6 +359,18 @@ const modelKey = (kind, v, L) =>
   kind === "yacht" && L < 10 ? "runabout"
   : kind === "tanker" && /\b(LNG|LPG|GAS)\b/.test(String(v.name || "").toUpperCase()) ? "lng" : kind === "ferry" && L < 60 ? "ferry_small" : kind;
 
+// Where the hull's centre is from the reported position, in the ship's frame (x forward, y to port), metres. AIS
+// positions are the GPS antenna's, and `ant` (from ais-monitor) is its distance to the bow, stern, port and starboard:
+// the antenna is often on the bridge near the stern, so centring the hull on it put a 184 m tanker's bow 60 m too far
+// ahead (and a tug alongside a jetty into it). Only when the parts add up to the size the hull is drawn at.
+function hullOffset(v, L, B) {
+  const a = Array.isArray(v.ant) ? v.ant.map(Number) : null;
+  if (!a || !a.every(fin) || !(a[0] > 0 && a[1] > 0) || Math.abs(a[0] + a[1] - L) > 1) return [0, 0];
+  // A 0 to one side usually means "not set" (EARL GREY: 0 to port, 14 to starboard), so then no sideways shift.
+  const side = a[2] > 0 && a[3] > 0 && Math.abs(a[2] + a[3] - B) <= 1 ? a[2] - B / 2 : 0;
+  return [a[0] - L / 2, side];
+}
+
 // [length, beam] in metres from AIS, made sane: some transponders are set up with the two the wrong way round (PLAYD'EAU
 // sends 4 m long, 12 m wide), so a beam over the length is swapped, then capped at half the length (catamarans).
 function shipSize(v, kind) {
@@ -1033,7 +1045,11 @@ export class Bridge {
     const kind = shipKind(v), [L, B] = shipSize(v, kind);
     this.size = L;
     const hpr = new C.HeadingPitchRoll(C.Math.toRadians(this.heading - 90), 0, 0); // bow is +X: heading 0 = east
-    const frame = C.Transforms.headingPitchRollToFixedFrame(this.anchor, hpr, C.Ellipsoid.WGS84, undefined, this._mm || (this._mm = new C.Matrix4()));
+    const at0 = C.Transforms.headingPitchRollToFixedFrame(this.anchor, hpr, C.Ellipsoid.WGS84, undefined, this._mm || (this._mm = new C.Matrix4()));
+    // The hull around the antenna's real place on it (hullOffset); the follow camera aims at its centre (this.hull).
+    const [dx, dy] = hullOffset(v, L, B);
+    const frame = dx || dy ? C.Matrix4.multiplyByTranslation(at0, new C.Cartesian3(dx, dy, 0), this._hm || (this._hm = new C.Matrix4())) : at0;
+    this.hull = C.Matrix4.getTranslation(frame, this.hull || new C.Cartesian3());
     // The realistic model for this kind, stretched to the vessel (model x = length, z = beam, y = height ~ length).
     const mk = this.opts.models === false ? null : modelKey(kind, v, L);
     const real = mk && this._model(mk);
@@ -1071,7 +1087,7 @@ export class Bridge {
     }
     if (!shown && !this.model?.ready) {
       this.chaseBb.show = true;
-      this.chaseBb.position = this.anchor;
+      this.chaseBb.position = this.hull;
       const s = clamp(L / 100, 0.6, 1.6);
       this.chaseBb.width = 110 * s;
       this.chaseBb.height = 64 * s;
@@ -1165,7 +1181,7 @@ export class Bridge {
     o.pitch += (t.pitch - o.pitch) * k;
     o.range *= Math.exp(Math.log(t.range / o.range) * k);
     const L = this.size || 60, range = o.range * L + 15, b = C.Math.toRadians(this.camHdg + 180 - o.yaw), pr = C.Math.toRadians(o.pitch);
-    const enu = C.Transforms.eastNorthUpToFixedFrame(this.anchor, C.Ellipsoid.WGS84, this._enu || (this._enu = new C.Matrix4()));
+    const enu = C.Transforms.eastNorthUpToFixedFrame(this.hull || this.anchor, C.Ellipsoid.WGS84, this._enu || (this._enu = new C.Matrix4()));
     const aim = C.Matrix4.multiplyByPoint(enu, new C.Cartesian3(0, 0, Math.min(L * 0.05, 12)), new C.Cartesian3()); // a little above the waterline
     const cam = C.Matrix4.multiplyByPoint(enu, new C.Cartesian3(Math.sin(b) * range * Math.cos(pr), Math.cos(b) * range * Math.cos(pr), range * Math.sin(pr) + Math.min(L * 0.05, 12)), new C.Cartesian3());
     const cc = C.Cartographic.fromCartesian(cam);
